@@ -1,0 +1,8 @@
+{
+  "name": "Remix Remix HydroTwin SAR — Air–Water Disaster Response Digital Twin",
+  "description": "Coordinated aerial drone search, AI perception, camera-geometry geolocation, human-in-water simulation, and autonomous USV rescue digital twin powered by Three.js and Gemini.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
