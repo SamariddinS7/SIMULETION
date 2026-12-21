@@ -11,7 +11,8 @@ import {
   macroTerrainHeightAt,
   sampleHydrologyWaterAt,
 } from '@/lib/sim/hydrology';
-import { ScenarioDefinition, Vec2 } from '@/lib/sim/types';
+import { generateWorldInfrastructure } from '@/lib/sim/worldInfrastructure';
+import { InteractionToolId, ScenarioDefinition, UiLanguage, Vec2 } from '@/lib/sim/types';
 
 export type MapScaleMode = 'macro' | 'sar';
 
@@ -27,6 +28,10 @@ interface BasinHeightmapMapProps {
   compact?: boolean;
   initialMode?: MapScaleMode;
   onSelectWorldPoint?: (x: number, z: number) => void;
+  interactionTool?: InteractionToolId;
+  onWaterInteract?: (x: number, z: number, tool: InteractionToolId) => void;
+  uiLang?: UiLanguage;
+  queuedSurvivors?: Array<{ id: string; x: number; z: number; label?: string }>;
 }
 
 const RGB_ABYSS: [number, number, number] = [9, 38, 66];
@@ -105,9 +110,14 @@ export default function BasinHeightmapMap({
   compact = false,
   initialMode = 'macro',
   onSelectWorldPoint,
+  interactionTool = 'view',
+  onWaterInteract,
+  uiLang = 'uz',
+  queuedSurvivors = [],
 }: BasinHeightmapMapProps) {
   const [mode, setMode] = useState<MapScaleMode>(initialMode);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const isUz = uiLang === 'uz';
 
   const bounds = useMemo(() => {
     if (mode === 'macro') return scenario.macroBounds;
@@ -132,6 +142,7 @@ export default function BasinHeightmapMap({
   const lakeInfo = useMemo(() => getMountainLakeInfo(scenario), [scenario]);
   const confluence = useMemo(() => getRiverConfluencePoint(scenario), [scenario]);
   const islands = useMemo(() => getCoastalIslands(scenario.id), [scenario.id]);
+  const infraPlan = useMemo(() => generateWorldInfrastructure(scenario), [scenario]);
 
   const widthPx = compact ? 220 : 380;
   const heightPx = compact ? 132 : 228;
@@ -232,14 +243,19 @@ export default function BasinHeightmapMap({
     ((wz - bounds.minZ) / (bounds.maxZ - bounds.minZ)) * heightPx;
 
   const handleSvgClick = (e: React.MouseEvent<SVGSVGElement>) => {
-    if (!onSelectWorldPoint) return;
     const rect = e.currentTarget.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
     const u = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
     const v = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
     const wx = bounds.minX + u * (bounds.maxX - bounds.minX);
     const wz = bounds.minZ + v * (bounds.maxZ - bounds.minZ);
-    onSelectWorldPoint(wx, wz);
+    if (interactionTool !== 'view' && onWaterInteract) {
+      onWaterInteract(wx, wz, interactionTool);
+      return;
+    }
+    if (onSelectWorldPoint) {
+      onSelectWorldPoint(wx, wz);
+    }
   };
 
   const clampSvgX = (wx: number) => Math.max(4, Math.min(widthPx - 4, toSvgX(wx)));
@@ -296,17 +312,97 @@ export default function BasinHeightmapMap({
           role="img"
           aria-label="Topographic mountain-to-ocean area heightmap"
         >
-          {/* SAR Corridor box when viewing full 10x macro basin */}
+          {/* Foothill Twin-Bank Town, Road Corridors & Coastal Resort Zones in macro mode */}
           {mode === 'macro' && (
-            <rect
-              x={toSvgX(-60)}
-              y={toSvgY(-48)}
-              width={Math.max(4, toSvgX(60) - toSvgX(-60))}
-              height={Math.max(4, toSvgY(48) - toSvgY(-48))}
-              fill="rgba(34,211,238,0.12)"
-              stroke="#22d3ee"
-              strokeWidth={compact ? 1 : 1.2}
-            />
+            <g>
+              <rect
+                x={toSvgX(infraPlan.townBounds.north.minX)}
+                y={toSvgY(infraPlan.townBounds.north.minZ)}
+                width={Math.max(4, toSvgX(infraPlan.townBounds.north.maxX) - toSvgX(infraPlan.townBounds.north.minX))}
+                height={Math.max(4, toSvgY(infraPlan.townBounds.north.maxZ) - toSvgY(infraPlan.townBounds.north.minZ))}
+                fill="rgba(251,191,36,0.16)"
+                stroke="#fbbf24"
+                strokeWidth="0.7"
+                rx="1.5"
+              />
+              <rect
+                x={toSvgX(infraPlan.townBounds.south.minX)}
+                y={toSvgY(infraPlan.townBounds.south.minZ)}
+                width={Math.max(4, toSvgX(infraPlan.townBounds.south.maxX) - toSvgX(infraPlan.townBounds.south.minX))}
+                height={Math.max(4, toSvgY(infraPlan.townBounds.south.maxZ) - toSvgY(infraPlan.townBounds.south.minZ))}
+                fill="rgba(251,191,36,0.16)"
+                stroke="#fbbf24"
+                strokeWidth="0.7"
+                rx="1.5"
+              />
+              {infraPlan.roads.map((road) => (
+                <polyline
+                  key={road.id}
+                  points={road.points
+                    .filter((_, idx) => idx % 2 === 0 || idx === road.points.length - 1)
+                    .map((p) => `${toSvgX(p.x).toFixed(1)},${toSvgY(p.z).toFixed(1)}`)
+                    .join(' ')}
+                  fill="none"
+                  stroke={road.isBridge ? '#f59e0b' : 'rgba(226,232,240,0.5)'}
+                  strokeWidth={road.isBridge ? 1.4 : 0.7}
+                />
+              ))}
+              {!compact && (
+                <>
+                  <text
+                    x={toSvgX(infraPlan.coastAnchors.foothillNorthCenter.x)}
+                    y={toSvgY(infraPlan.coastAnchors.foothillNorthCenter.z) - 6}
+                    textAnchor="middle"
+                    fill="#fde68a"
+                    stroke="#020617"
+                    strokeWidth="1.9"
+                    paintOrder="stroke"
+                    fontSize="7.5"
+                    fontFamily="monospace"
+                    fontWeight="600"
+                  >
+                    Shahar
+                  </text>
+                  <text
+                    x={toSvgX(infraPlan.coastAnchors.northBeach.x) - 4}
+                    y={toSvgY(infraPlan.coastAnchors.northBeach.z)}
+                    textAnchor="end"
+                    fill="#fdba74"
+                    stroke="#020617"
+                    strokeWidth="1.9"
+                    paintOrder="stroke"
+                    fontSize="7.5"
+                    fontFamily="monospace"
+                    fontWeight="600"
+                  >
+                    Kurort
+                  </text>
+                  <text
+                    x={toSvgX(infraPlan.coastAnchors.southBeach.x) - 4}
+                    y={toSvgY(infraPlan.coastAnchors.southBeach.z)}
+                    textAnchor="end"
+                    fill="#fdba74"
+                    stroke="#020617"
+                    strokeWidth="1.9"
+                    paintOrder="stroke"
+                    fontSize="7.5"
+                    fontFamily="monospace"
+                    fontWeight="600"
+                  >
+                    Kurort
+                  </text>
+                </>
+              )}
+              <rect
+                x={toSvgX(-60)}
+                y={toSvgY(-48)}
+                width={Math.max(4, toSvgX(60) - toSvgX(-60))}
+                height={Math.max(4, toSvgY(48) - toSvgY(-48))}
+                fill="rgba(34,211,238,0.12)"
+                stroke="#22d3ee"
+                strokeWidth={compact ? 1 : 1.2}
+              />
+            </g>
           )}
 
           {/* Highest >=4000m alpine summit marker in macro mode */}
@@ -492,6 +588,36 @@ export default function BasinHeightmapMap({
             </>
           )}
 
+          {/* Queued Survivors */}
+          {queuedSurvivors.map((qs, idx) => {
+            const cx = clampSvgX(qs.x);
+            const cy = clampSvgY(qs.z);
+            return (
+              <g key={qs.id}>
+                <circle
+                  cx={cx}
+                  cy={cy}
+                  r={compact ? 2.6 : 4.2}
+                  fill="#f59e0b"
+                  stroke="#451a03"
+                  strokeWidth="0.9"
+                />
+                {!compact && (
+                  <text
+                    x={cx}
+                    y={cy - 6}
+                    textAnchor="middle"
+                    fontSize="7"
+                    fill="#fde68a"
+                    fontFamily="monospace"
+                  >
+                    Q{idx + 1}
+                  </text>
+                )}
+              </g>
+            );
+          })}
+
           {/* Survivor */}
           {humanPos.present && (
             <circle
@@ -531,14 +657,26 @@ export default function BasinHeightmapMap({
       {!compact && (
         <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-400">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <span>▲ Cho&apos;qqi ({Math.round(peak.y)}m)</span>
-            <span>Cyan: Dron / SAR</span>
-            <span>Orange: Kema</span>
-            <span>Green: Target</span>
+            <span>▲ {isUz ? "Cho'qqi" : 'Peak'} ({Math.round(peak.y)}m)</span>
+            <span>{isUz ? 'Cyan: Dron / SAR' : 'Cyan: Drone / SAR'}</span>
+            <span>{isUz ? 'Orange: Kema' : 'Orange: USV'}</span>
+            <span>{isUz ? 'Green: Nishon' : 'Green: Target'}</span>
           </div>
-          {onSelectWorldPoint && (
-            <span className="text-cyan-400">Xaritaga bosing — 3D kamera uchadi</span>
-          )}
+          {interactionTool !== 'view' && onWaterInteract ? (
+            <span className="text-amber-300 font-medium">
+              {interactionTool === 'hazard'
+                ? isUz
+                  ? "Suvga bosib to'siq qo'ying"
+                  : 'Click water to drop hazard'
+                : isUz
+                  ? "Suvga bosib odamni ko'chiring"
+                  : 'Click water to move survivor'}
+            </span>
+          ) : onSelectWorldPoint ? (
+            <span className="text-cyan-400">
+              {isUz ? 'Xaritaga bosing — 3D kamera uchadi' : 'Click map to fly 3D camera'}
+            </span>
+          ) : null}
         </div>
       )}
     </div>

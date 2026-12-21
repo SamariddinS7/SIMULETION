@@ -4,6 +4,11 @@ import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import {
+  attachWebGLContextHandlers,
+  detectSoftwareWebGL,
+  isRendererContextLost,
+} from '@/lib/three/webglUtils';
 import { buildConcreteDam, DamSystem } from '@/lib/dam/damBuilder';
 import { buildCanyonTerrain, CanyonTerrainSystem } from '@/lib/dam/terrainBuilder';
 import { buildVegetationSystem, VegetationSystem } from '@/lib/dam/vegetationBuilder';
@@ -106,6 +111,7 @@ export default function DamSimulationViewport({
   stepTriggerToken = 0,
 }: DamSimulationViewportProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
+  const [contextLost, setContextLost] = useState(false);
 
   const [fallbackSim] = useState<HydroWaterSimulation | null>(() =>
     hydroSim
@@ -179,15 +185,7 @@ export default function DamSimulationViewport({
     const container = mountRef.current;
     if (!container) return;
 
-    const isSoftwareGl = (() => {
-      const gl = document.createElement('canvas').getContext('webgl2');
-      if (!gl) return true;
-      const ext = gl.getExtension('WEBGL_debug_renderer_info');
-      const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
-      const gpu = String(gl.getParameter(param));
-      gl.getExtension('WEBGL_lose_context')?.loseContext();
-      return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
-    })();
+    const isSoftwareGl = detectSoftwareWebGL();
 
     const width = container.clientWidth || window.innerWidth;
     const height = container.clientHeight || window.innerHeight;
@@ -198,12 +196,19 @@ export default function DamSimulationViewport({
     scene.background = new THREE.Color(horizonHex);
     scene.fog = new THREE.FogExp2(horizonHex, baseFogDensity);
 
-    const renderer = new THREE.WebGLRenderer({
-      antialias: !isSoftwareGl,
-      powerPreference: 'high-performance',
-      preserveDrawingBuffer: true,
-      alpha: false,
-    });
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({
+        antialias: !isSoftwareGl,
+        powerPreference: 'high-performance',
+        preserveDrawingBuffer: isSoftwareGl,
+        alpha: false,
+      });
+    } catch (err) {
+      console.warn('WebGLRenderer initialization failed:', err);
+      queueMicrotask(() => setContextLost(true));
+      return;
+    }
     renderer.setSize(width, height);
     renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -216,7 +221,10 @@ export default function DamSimulationViewport({
     if (canvasRefOutRef.current) canvasRefOutRef.current.current = renderer.domElement;
 
     const pmremGen = new THREE.PMREMGenerator(renderer);
-    scene.environment = pmremGen.fromScene(new RoomEnvironment(), 0.04).texture;
+    const roomEnv = new RoomEnvironment();
+    const envTarget = pmremGen.fromScene(roomEnv, 0.04);
+    scene.environment = envTarget.texture;
+    roomEnv.dispose();
     pmremGen.dispose();
 
     const initPreset = CAMERA_POSITIONS[activeCameraRef.current] ?? CAMERA_POSITIONS.overview;
@@ -407,13 +415,17 @@ export default function DamSimulationViewport({
       let warning = selection.performanceWarning || selection.fallbackReason;
 
       if (resolved === 'webgl2') {
-        webglSolver = new WebGLWaterSolver(renderer, curSim.state.spec.nx, curSim.state.spec.nz);
-        webglSolver.uploadFromCPUState(curSim.state);
-        waterSurface.setGpuTextures(
-          webglSolver.getHeightFieldTexture(),
-          webglSolver.getBedTexture(),
-          curSim.state
-        );
+        if (!isRendererContextLost(renderer)) {
+          webglSolver = new WebGLWaterSolver(renderer, curSim.state.spec.nx, curSim.state.spec.nz);
+          webglSolver.uploadFromCPUState(curSim.state);
+          waterSurface.setGpuTextures(
+            webglSolver.getHeightFieldTexture(),
+            webglSolver.getBedTexture(),
+            curSim.state
+          );
+        } else {
+          resolved = 'cpu-sync';
+        }
       } else if (resolved === 'webgpu') {
         const wgpu = new WebGPUWaterSolver(curSim.state.spec.nx, curSim.state.spec.nz);
         const ok = await wgpu.init();
@@ -493,8 +505,11 @@ export default function DamSimulationViewport({
     let lastQualityTier = sim0.config.qualityTier;
     let lastGaugeSignature = '';
 
+    let frameId = 0;
+    let isContextLost = isRendererContextLost(renderer);
+
     const onResize = () => {
-      if (!container) return;
+      if (!container || disposed || isContextLost || isRendererContextLost(renderer)) return;
       const w = container.clientWidth;
       const h = container.clientHeight;
       camera.aspect = w / h;
@@ -503,7 +518,26 @@ export default function DamSimulationViewport({
     };
     window.addEventListener('resize', onResize);
 
-    let frameId = 0;
+    const detachContextHandlers = attachWebGLContextHandlers(
+      renderer,
+      () => {
+        isContextLost = true;
+        cancelAnimationFrame(frameId);
+        clearTimeout(frameId);
+        frameId = 0;
+        if (!disposed) setContextLost(true);
+      },
+      () => {
+        isContextLost = false;
+        if (!disposed) {
+          setContextLost(false);
+          if (frameId === 0) {
+            frameId = isSoftwareGl ? window.setTimeout(tick, 80) : requestAnimationFrame(tick);
+          }
+        }
+      }
+    );
+
     const clock = new THREE.Clock();
     let fpsAccum = 0;
     let fpsFrames = 0;
@@ -511,11 +545,20 @@ export default function DamSimulationViewport({
     let lastTelemetryPushTime = 0;
 
     function afterDraw(cb: () => void) {
+      if (disposed || isContextLost || isRendererContextLost(renderer)) return;
       const gl = renderer.getContext() as WebGL2RenderingContext;
-      const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      const sync = gl.fenceSync ? gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0) : null;
+      if (!sync) {
+        frameId = window.setTimeout(cb, 80);
+        return;
+      }
       gl.flush();
       const poll = () => {
-        const state = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
+        if (disposed || isContextLost || isRendererContextLost(renderer)) {
+          gl.deleteSync(sync);
+          return;
+        }
+        const state = gl.getSyncParameter(sync, gl.SYNC_STATUS);
         if (state === gl.UNSIGNALED) {
           frameId = window.setTimeout(poll, 5);
         } else {
@@ -527,6 +570,8 @@ export default function DamSimulationViewport({
     }
 
     function tick() {
+      frameId = 0;
+      if (disposed || isContextLost || isRendererContextLost(renderer)) return;
       const rawDelta = clock.getDelta();
       const dt = Math.min(0.08, Math.max(0.001, rawDelta));
       const elapsed = clock.getElapsedTime();
@@ -809,7 +854,9 @@ export default function DamSimulationViewport({
         callbacksRef.current.onStepSnapshot?.(snap, currentFps, boatState, humanState);
       }
 
+      if (disposed || isContextLost || isRendererContextLost(renderer)) return;
       renderer.render(scene, camera);
+      if (disposed || isContextLost || isRendererContextLost(renderer)) return;
 
       if (isSoftwareGl) {
         afterDraw(tick);
@@ -818,10 +865,16 @@ export default function DamSimulationViewport({
       }
     }
 
-    tick();
+    // Defer initial tick so React StrictMode double-mount cleanup cancels cleanly
+    if (isSoftwareGl) {
+      frameId = window.setTimeout(tick, 80);
+    } else {
+      frameId = requestAnimationFrame(tick);
+    }
 
     return () => {
       disposed = true;
+      detachContextHandlers();
       window.removeEventListener('resize', onResize);
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
       cancelAnimationFrame(frameId);
@@ -834,7 +887,10 @@ export default function DamSimulationViewport({
       waterSurface.dispose();
       fsiActors.dispose();
       disposeComputeBackends();
+      envTarget.dispose();
       renderer.dispose();
+      renderer.domElement.width = 1;
+      renderer.domElement.height = 1;
 
       if (renderer.domElement.parentNode) {
         renderer.domElement.parentNode.removeChild(renderer.domElement);
@@ -844,13 +900,24 @@ export default function DamSimulationViewport({
 
   return (
     <div
-      ref={mountRef}
       className={`w-full h-full relative overflow-hidden ${
         interactionMode === 'orbit'
           ? 'cursor-grab active:cursor-grabbing'
           : 'cursor-crosshair'
       }`}
       data-testid="dam-simulation-viewport"
-    />
+    >
+      <div ref={mountRef} className="w-full h-full" />
+      {contextLost && (
+        <div className="absolute inset-0 flex items-center justify-center bg-[#060B14]/90 text-slate-200 z-50">
+          <div className="border border-cyan-500/40 bg-[#0B1322] px-6 py-4 rounded-lg text-center">
+            <p className="text-sm font-medium text-cyan-300">WebGL context paused</p>
+            <p className="text-xs text-slate-400 mt-1">
+              Waiting for graphics context restoration.
+            </p>
+          </div>
+        </div>
+      )}
+    </div>
   );
 }

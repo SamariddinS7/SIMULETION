@@ -16,7 +16,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { computeMissionMetrics } from '@/lib/sim/engine';
-import { SimulationState } from '@/lib/sim/types';
+import { SimulationState, UiLanguage } from '@/lib/sim/types';
 import {
   AiPlacementAction,
   LibraryModelMeta,
@@ -32,6 +32,7 @@ interface GeminiIntelDrawerProps {
   onApplyAiActions?: (actions: AiPlacementAction[]) => void;
   onOpenLibrary?: () => void;
   defaultTab?: IntelTab;
+  uiLang?: UiLanguage;
 }
 
 type IntelTab = 'chat' | 'analyze' | 'grounding' | 'embed' | 'research';
@@ -68,7 +69,9 @@ export default function GeminiIntelDrawer({
   onApplyAiActions,
   onOpenLibrary,
   defaultTab = 'chat',
+  uiLang = 'uz',
 }: GeminiIntelDrawerProps) {
+  const isUz = uiLang === 'uz';
   const [tab, setTab] = useState<IntelTab>(defaultTab);
 
   // Tab 0: AI Chat (3D Model Placement & Scene Commands)
@@ -366,16 +369,18 @@ export default function GeminiIntelDrawer({
       <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-800">
         <div>
           <h2 className="text-sm font-semibold text-slate-100">
-            AI &amp; Geospatial Intelligence
+            {isUz ? 'AI va Geofazoviy Intellekt' : 'AI & Geospatial Intelligence'}
           </h2>
           <p className="text-xs text-slate-400">
-            Grounding · Semantic Match · Reasoning · Deep Research
+            {isUz
+              ? 'Xarita qidiruvi · Semantik moslik · Tahlil · Chuqur tadqiqot'
+              : 'Grounding · Semantic Match · Reasoning · Deep Research'}
           </p>
         </div>
         <button
           type="button"
           onClick={onClose}
-          aria-label="Close AI Intelligence Drawer"
+          aria-label={isUz ? 'AI Intellekt panelini yopish' : 'Close AI Intelligence Drawer'}
           className="p-2 rounded-lg text-slate-400 hover:text-slate-100 hover:bg-slate-800 transition-colors"
         >
           <X className="w-4 h-4" />
@@ -388,31 +393,31 @@ export default function GeminiIntelDrawer({
           active={tab === 'chat'}
           onClick={() => setTab('chat')}
           icon={<MessageSquare className="w-3.5 h-3.5" />}
-          label="AI Chat"
+          label={isUz ? 'AI Chat' : 'AI Chat'}
         />
         <TabBtn
           active={tab === 'analyze'}
           onClick={() => setTab('analyze')}
           icon={<BrainCircuit className="w-3.5 h-3.5" />}
-          label="Analyze"
+          label={isUz ? 'Tahlil' : 'Analyze'}
         />
         <TabBtn
           active={tab === 'grounding'}
           onClick={() => setTab('grounding')}
           icon={<MapPin className="w-3.5 h-3.5" />}
-          label="Maps"
+          label={isUz ? 'Xarita' : 'Maps'}
         />
         <TabBtn
           active={tab === 'embed'}
           onClick={() => setTab('embed')}
           icon={<Search className="w-3.5 h-3.5" />}
-          label="Match"
+          label={isUz ? 'Moslik' : 'Match'}
         />
         <TabBtn
           active={tab === 'research'}
           onClick={() => setTab('research')}
           icon={<Globe className="w-3.5 h-3.5" />}
-          label="Research"
+          label={isUz ? 'Tadqiqot' : 'Research'}
         />
       </div>
 
@@ -424,7 +429,7 @@ export default function GeminiIntelDrawer({
               <div className="flex items-center justify-between text-[11px]">
                 <span className="font-medium text-slate-300 flex items-center gap-1.5">
                   <Sparkles className="w-3.5 h-3.5 text-cyan-400" />
-                  Kutubxona modellari ({libraryModels.length})
+                  {isUz ? 'Kutubxona modellari' : 'Library models'} ({libraryModels.length})
                 </span>
                 {onOpenLibrary && (
                   <button
@@ -433,13 +438,15 @@ export default function GeminiIntelDrawer({
                     className="inline-flex items-center gap-1 text-cyan-400 hover:text-cyan-300 font-medium"
                   >
                     <FolderOpen className="w-3 h-3" />
-                    <span>Kutubxonaga o&apos;tish</span>
+                    <span>{isUz ? "Kutubxonaga o'tish" : 'Open Library'}</span>
                   </button>
                 )}
               </div>
               {libraryModels.length === 0 ? (
                 <p className="text-[11px] text-slate-400">
-                  Hozircha model yuklanmagan. Kutubxonada .glb/.gltf fayl yuklab nom bering.
+                  {isUz
+                    ? 'Hozircha model yuklanmagan. Kutubxonada .glb/.gltf fayl yuklab nom bering.'
+                    : 'No models uploaded yet. Upload a .glb/.gltf file in Library and name it.'}
                 </p>
               ) : (
                 <div className="flex flex-wrap gap-1.5">
@@ -502,7 +509,7 @@ export default function GeminiIntelDrawer({
               ))}
               {chatLoading && (
                 <div className="mr-4 p-3 rounded-xl bg-[#07090E] border border-slate-800 text-xs text-cyan-300 font-mono">
-                  AI buyruqni bajarmoqda...
+                  {isUz ? 'AI buyruqni bajarmoqda...' : 'Executing command...'}
                 </div>
               )}
             </div>
@@ -521,14 +528,18 @@ export default function GeminiIntelDrawer({
                     handleSendChat(e);
                   }
                 }}
-                placeholder="Model nomi va joyini yozing (masalan: Yangi To'g'on ni ko'l qirg'og'iga joylashtir)..."
+                placeholder={
+                  isUz
+                    ? "Model nomi va joyini yozing (masalan: Yangi To'g'on ni ko'l qirg'og'iga joylashtir)..."
+                    : 'Type model name and location (e.g. Place New Dam at the lake shore)...'
+                }
                 className="flex-1 p-2.5 text-xs rounded-lg bg-[#07090E] border border-slate-700 text-slate-100 focus:outline-none focus:border-cyan-500 resize-none"
               />
               <button
                 type="submit"
                 data-testid="ai-chat-send-btn"
                 disabled={chatLoading || !chatInput.trim()}
-                aria-label="Yuborish"
+                aria-label={isUz ? 'Yuborish' : 'Send'}
                 className="px-3.5 py-2.5 rounded-lg bg-cyan-500 text-slate-950 font-semibold hover:bg-cyan-400 disabled:opacity-50 transition-colors shrink-0"
               >
                 <Send className="w-4 h-4" />
@@ -545,7 +556,7 @@ export default function GeminiIntelDrawer({
                 htmlFor="analyze-model-select"
                 className="block text-xs font-medium text-slate-300"
               >
-                Reasoning Model
+                {isUz ? 'Tahlil modeli' : 'Reasoning Model'}
               </label>
               <select
                 id="analyze-model-select"
@@ -575,7 +586,9 @@ export default function GeminiIntelDrawer({
                 htmlFor="analyze-prompt"
                 className="block text-xs font-medium text-slate-300"
               >
-                Tactical Query (Telemetry Attached Automatically)
+                {isUz
+                  ? "Taktik so'rov (telemetriya avtomatik biriktiriladi)"
+                  : 'Tactical Query (Telemetry Attached Automatically)'}
               </label>
               <textarea
                 id="analyze-prompt"
@@ -591,7 +604,13 @@ export default function GeminiIntelDrawer({
               disabled={analyzeLoading}
               className="w-full py-2 px-4 text-xs font-semibold rounded-lg bg-cyan-500 text-slate-950 hover:bg-cyan-400 disabled:opacity-50 transition-colors"
             >
-              {analyzeLoading ? 'Analyzing Mission State...' : 'Run Mission Analysis'}
+              {analyzeLoading
+                ? isUz
+                  ? 'Missiya tahlil qilinmoqda...'
+                  : 'Analyzing Mission State...'
+                : isUz
+                  ? 'Missiya tahlilini boshlash'
+                  : 'Run Mission Analysis'}
             </button>
 
             {analyzeError && <ErrorBox message={analyzeError} />}
@@ -621,7 +640,7 @@ export default function GeminiIntelDrawer({
                     : 'border-slate-800 bg-[#07090E] text-slate-400'
                 }`}
               >
-                Google Maps Grounding
+                {isUz ? 'Google Maps asoslash' : 'Google Maps Grounding'}
               </button>
               <button
                 type="button"
@@ -637,12 +656,12 @@ export default function GeminiIntelDrawer({
                     : 'border-slate-800 bg-[#07090E] text-slate-400'
                 }`}
               >
-                Google Search Grounding
+                {isUz ? 'Google Search asoslash' : 'Google Search Grounding'}
               </button>
             </div>
 
             <div className="text-[11px] font-mono text-slate-400">
-              Anchor: {sim.scenario.originGeo.lat.toFixed(4)},{' '}
+              {isUz ? 'Tayanch nuqta' : 'Anchor'}: {sim.scenario.originGeo.lat.toFixed(4)},{' '}
               {sim.scenario.originGeo.lng.toFixed(4)} ({sim.scenario.region})
             </div>
 
@@ -660,10 +679,16 @@ export default function GeminiIntelDrawer({
               className="w-full py-2 px-4 text-xs font-semibold rounded-lg bg-cyan-500 text-slate-950 hover:bg-cyan-400 disabled:opacity-50 transition-colors"
             >
               {groundingLoading
-                ? 'Querying Grounded Sources...'
+                ? isUz
+                  ? 'Manbalar qidirilmoqda...'
+                  : 'Querying Grounded Sources...'
                 : groundingMode === 'maps'
-                  ? 'Query Google Maps Places'
-                  : 'Query Google Search'}
+                  ? isUz
+                    ? 'Google Maps obyektlarini topish'
+                    : 'Query Google Maps Places'
+                  : isUz
+                    ? 'Google Search orqali qidirish'
+                    : 'Query Google Search'}
             </button>
 
             {groundingError && <ErrorBox message={groundingError} />}
@@ -675,7 +700,7 @@ export default function GeminiIntelDrawer({
                 {groundingLinks.length > 0 && (
                   <div className="space-y-1.5">
                     <div className="text-xs font-medium text-slate-300">
-                      Grounded Sources ({groundingLinks.length})
+                      {isUz ? 'Tasdiqlangan manbalar' : 'Grounded Sources'} ({groundingLinks.length})
                     </div>
                     {groundingLinks.map((lnk, idx) => (
                       <a
@@ -704,7 +729,9 @@ export default function GeminiIntelDrawer({
                 htmlFor="embed-query"
                 className="block text-xs font-medium text-slate-300"
               >
-                Semantic Protocol &amp; Dossier Search (gemini-embedding-2)
+                {isUz
+                  ? 'Semantik protokol va hujjat qidiruvi (gemini-embedding-2)'
+                  : 'Semantic Protocol & Dossier Search (gemini-embedding-2)'}
               </label>
               <textarea
                 id="embed-query"
@@ -718,7 +745,10 @@ export default function GeminiIntelDrawer({
             <label className="flex items-center justify-between p-2.5 rounded-lg border border-dashed border-slate-700 bg-[#07090E] cursor-pointer hover:border-cyan-500 text-xs text-slate-300">
               <span className="flex items-center gap-2 truncate">
                 <Upload className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
-                {embedImageName || 'Optional: Attach aerial/water image for multimodal match'}
+                {embedImageName ||
+                  (isUz
+                    ? 'Ixtiyoriy: multimodal qidiruv uchun havo/suv rasmini biriktiring'
+                    : 'Optional: Attach aerial/water image for multimodal match')}
               </span>
               <input
                 type="file"
@@ -733,7 +763,13 @@ export default function GeminiIntelDrawer({
               disabled={embedLoading}
               className="w-full py-2 px-4 text-xs font-semibold rounded-lg bg-cyan-500 text-slate-950 hover:bg-cyan-400 disabled:opacity-50 transition-colors"
             >
-              {embedLoading ? 'Computing Cosine Similarity...' : 'Rank Matching Protocols'}
+              {embedLoading
+                ? isUz
+                  ? "O'xshashlik hisoblanmoqda..."
+                  : 'Computing Cosine Similarity...'
+                : isUz
+                  ? 'Mos protokollarni saralash'
+                  : 'Rank Matching Protocols'}
             </button>
 
             {embedError && <ErrorBox message={embedError} />}
@@ -766,7 +802,17 @@ export default function GeminiIntelDrawer({
         {tab === 'research' && (
           <form onSubmit={handleStartResearch} className="space-y-3">
             <div className="p-3 rounded-lg border border-slate-800 bg-[#07090E] text-[11px] text-slate-300">
-              Uses Gemini Deep Research (<span className="font-mono">deep-research-preview-04-2026</span>). Requires a billing-enabled key selected in Settings &gt; Secrets.
+              {isUz ? (
+                <>
+                  Chuqur tadqiqot agenti (<span className="font-mono">deep-research-preview-04-2026</span>).
+                  Sozlamalarda faol kalit talab qilinadi.
+                </>
+              ) : (
+                <>
+                  Uses Gemini Deep Research (<span className="font-mono">deep-research-preview-04-2026</span>).
+                  Requires a billing-enabled key selected in Settings &gt; Secrets.
+                </>
+              )}
             </div>
             <textarea
               aria-label="Deep Research Prompt"
@@ -781,20 +827,24 @@ export default function GeminiIntelDrawer({
               className="w-full py-2 px-4 text-xs font-semibold rounded-lg bg-cyan-500 text-slate-950 hover:bg-cyan-400 disabled:opacity-50 transition-colors"
             >
               {researchStatus === 'in_progress' || researchStatus === 'starting'
-                ? 'Running Background Research...'
-                : 'Launch Deep Research Agent'}
+                ? isUz
+                  ? 'Fon tadqiqoti bajarilmoqda...'
+                  : 'Running Background Research...'
+                : isUz
+                  ? 'Chuqur tadqiqotni boshlash'
+                  : 'Launch Deep Research Agent'}
             </button>
 
             {researchStatus && (
               <div className="text-xs font-mono text-slate-400">
-                Status: {researchStatus} · Web Searches: {researchSearches}
+                {isUz ? 'Holat' : 'Status'}: {researchStatus} · {isUz ? 'Qidiruvlar' : 'Web Searches'}: {researchSearches}
               </div>
             )}
             {researchError && <ErrorBox message={researchError} />}
             {researchThoughts.length > 0 && (
               <div className="space-y-1">
                 <div className="text-xs font-medium text-slate-300">
-                  Agent Progress
+                  {isUz ? 'Agent jarayoni' : 'Agent Progress'}
                 </div>
                 {researchThoughts.slice(-3).map((th, i) => (
                   <div

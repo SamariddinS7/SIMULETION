@@ -1290,20 +1290,22 @@ export function sampleWaterField(
     const profileFactor = Math.max(0.28, 1.05 - 0.72 * normAcross * normAcross);
     const dzdx = (macroRiverCenterZ(x + 2, scenario.id) - macroRiverCenterZ(x - 2, scenario.id)) / 4;
     const tangent = Math.atan2(dzdx, 1);
-    const estuaryDamp = 1 - 0.35 * smoothstep(260, coastX + 120, x);
-    const speedMag = config.currentSpeedMps * profileFactor * estuaryDamp;
+    const estuaryDamp = 1 - 0.30 * smoothstep(260, coastX + 120, x);
+    const floodVelocityBoost = 1 + Math.min(0.65, floodWaterRiseM * 0.22 * floodAtten);
+    const speedMag = config.currentSpeedMps * profileFactor * estuaryDamp * floodVelocityBoost;
     vx = speedMag * Math.cos(tangent);
-    vz = speedMag * Math.sin(tangent) + (x > 260 ? ((z - cz) / hw) * 0.25 : 0);
+    vz = speedMag * Math.sin(tangent) + (x > 260 ? ((z - cz) / hw) * 0.22 : 0);
   } else {
     // Open sea: river outflow plume smoothly transitions into coastal ocean & island-deflected drift
-    const plumeX = Math.exp(-Math.max(0, x - coastX) / 560);
-    const plumeZ = Math.exp(-(z * z) / (950 * 950));
+    const plumeX = Math.exp(-Math.max(0, x - coastX) / 680);
+    const plumeZ = Math.exp(-(z * z) / (1050 * 1050));
     const plumeStrength = plumeX * plumeZ;
+    const floodPlumeBoost = 1 + Math.min(0.45, floodWaterRiseM * 0.16);
     vx =
-      config.currentSpeedMps * (0.34 + 0.55 * plumeStrength) +
+      config.currentSpeedMps * (0.36 + 0.58 * plumeStrength * floodPlumeBoost) +
       Math.max(0, config.windSpeedMps) * 0.05;
     vz =
-      Math.sin(x * 0.0024 + z * 0.002) * 0.32 +
+      Math.sin(x * 0.0024 + z * 0.002) * 0.30 +
       ((scenario.id === 'coastal_island_surge' ? 0.26 : 0.12) * plumeStrength) +
       config.windSpeedMps * 0.025;
     turbulence = Math.min(1, 0.14 + (config.windSpeedMps / 14) * 0.28);

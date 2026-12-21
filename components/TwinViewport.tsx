@@ -1,9 +1,14 @@
 'use client';
 
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import {
+  attachWebGLContextHandlers,
+  detectSoftwareWebGL,
+  isRendererContextLost,
+} from '@/lib/three/webglUtils';
 import {
   disposeThreeObject,
   enableShadowsAndNormalizeModel,
@@ -28,6 +33,7 @@ import {
   createRealisticSoilTextures,
 } from '@/lib/three/natureSystem';
 import { createPolyhavenNatureSystem } from '@/lib/three/polyhavenNature';
+import { createUrbanAndCoastSystem } from '@/lib/three/urbanAndCoastSystem';
 import {
   buildAtmosphericSkyDome,
   buildMacroRiverGeometry,
@@ -37,13 +43,18 @@ import {
 } from '@/lib/three/terrainAndOcean';
 import { RealisticWaterSystem } from '@/lib/three/waterSystem';
 import { createLandslideSystem } from '@/lib/three/landslideSystem';
+import { createWeatherRainSystem } from '@/lib/three/weatherEffects';
+import { createRescueLightsSystem } from '@/lib/three/rescueLights';
+import { HydroSoundscape } from '@/lib/audio/soundscape';
 import { buildGlacialLakeDamSystem } from '@/lib/three/damSystem';
+import { UI_STRINGS } from '@/lib/i18n/ui';
 import {
   findHighestMacroPeak,
   getGlacialDamInfo,
   getMacroTerrainGrid,
   getMountainLakeInfo,
   getRiverConfluencePoint,
+  groundHeightAt,
   macroTerrainHeightAt,
   MOUNTAIN_LAKE_SURFACE_Y,
   sampleHydrologyWaterAt,
@@ -56,12 +67,18 @@ import {
   extractBottomFootprintMask,
   ModelFootprint,
 } from '@/lib/models/terrainFoundation';
+import { stepWorldLife } from '@/lib/sim/worldLife';
 import {
+  InteractionToolId,
   ReplayFrame,
   ScenarioDefinition,
   SimulationState,
+  UiLanguage,
+  WEATHER_PRESETS,
+  WeatherPresetId,
 } from '@/lib/sim/types';
 import { HydraulicInputParams, HydraulicTelemetry } from '@/lib/dam/physics';
+import type { HydroSimulationSnapshot } from '@/lib/hydro/physics/WaterSimulation';
 
 export type CameraPreset =
   | 'overview'
@@ -74,6 +91,8 @@ export type CameraPreset =
   | 'dam_upstream'
   | 'ocean_delta'
   | 'river_ponds'
+  | 'coastal_resort'
+  | 'foothill_city'
   | 'drone_chase'
   | 'usv_chase'
   | 'target_focus'
@@ -93,10 +112,16 @@ interface TwinViewportProps {
   usvCamThermalRef: React.MutableRefObject<boolean>;
   damInputs?: HydraulicInputParams;
   damTelemetry?: HydraulicTelemetry;
+  sweSnapshotRef?: React.MutableRefObject<HydroSimulationSnapshot | null>;
   customDamUrl?: string | null;
   placedModels?: PlacedModelInstance[];
   onInvalidPlacedModel?: (instanceId: string) => void;
   showWindVectors?: boolean;
+  weatherPreset?: WeatherPresetId;
+  interactionTool?: InteractionToolId;
+  onWaterInteract?: (x: number, z: number, tool: InteractionToolId) => void;
+  uiLang?: UiLanguage;
+  audioEnabled?: boolean;
 }
 
 // Module-scope scratch vectors to guarantee zero GC inside the render loop
@@ -105,6 +130,11 @@ const _targetGoal = new THREE.Vector3();
 const _onboardPos = new THREE.Vector3();
 const _onboardLook = new THREE.Vector3();
 const _projVec = new THREE.Vector3();
+const _weatherSunDir = new THREE.Vector3();
+const _droneLightPos = new THREE.Vector3();
+const _droneLightTarget = new THREE.Vector3();
+const _usvLightPos = new THREE.Vector3();
+const _stationBeaconPos = new THREE.Vector3();
 const _raycaster = new THREE.Raycaster();
 const _pointerNdc = new THREE.Vector2();
 const _waterPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
@@ -262,12 +292,19 @@ export default function TwinViewport({
   usvCamThermalRef,
   damInputs,
   damTelemetry,
+  sweSnapshotRef,
   customDamUrl,
   placedModels = [],
   onInvalidPlacedModel,
   showWindVectors = true,
+  weatherPreset = 'clear',
+  interactionTool = 'view',
+  onWaterInteract,
+  uiLang = 'uz',
+  audioEnabled = false,
 }: TwinViewportProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
+  const [contextLost, setContextLost] = useState(false);
   const replayFrameRef = useRef<ReplayFrame | null>(replayFrame);
   const presetRef = useRef<CameraPreset>(cameraPreset);
   const customPointRef = useRef<{ x: number; z: number } | null>(customCameraPoint ?? null);
@@ -289,6 +326,11 @@ export default function TwinViewport({
   const placedModelsRef = useRef<PlacedModelInstance[]>(placedModels);
   const onInvalidPlacedModelRef = useRef(onInvalidPlacedModel);
   const showWindVectorsRef = useRef<boolean>(showWindVectors);
+  const weatherPresetRef = useRef<WeatherPresetId>(weatherPreset);
+  const interactionToolRef = useRef<InteractionToolId>(interactionTool);
+  const onWaterInteractRef = useRef(onWaterInteract);
+  const audioEnabledRef = useRef<boolean>(audioEnabled);
+  const soundscapeRef = useRef<HydroSoundscape | null>(null);
   const usvHullGroupRef = useRef<THREE.Group | null>(null);
   const customUsvSlotRef = useRef<THREE.Group | null>(null);
   const customUsvSigRef = useRef<string | null>(null);
@@ -307,8 +349,25 @@ export default function TwinViewport({
   const damSystemRef = useRef<ReturnType<typeof buildGlacialLakeDamSystem> | null>(null);
 
   useEffect(() => {
+    audioEnabledRef.current = audioEnabled;
+    soundscapeRef.current?.setEnabled(audioEnabled);
+  }, [audioEnabled]);
+
+  useEffect(() => {
     showWindVectorsRef.current = showWindVectors;
   }, [showWindVectors]);
+
+  useEffect(() => {
+    weatherPresetRef.current = weatherPreset;
+  }, [weatherPreset]);
+
+  useEffect(() => {
+    interactionToolRef.current = interactionTool;
+  }, [interactionTool]);
+
+  useEffect(() => {
+    onWaterInteractRef.current = onWaterInteract;
+  }, [onWaterInteract]);
 
   useEffect(() => {
     onInvalidPlacedModelRef.current = onInvalidPlacedModel;
@@ -565,26 +624,24 @@ export default function TwinViewport({
     if (!container) return;
     const mountScenario = simStateRef.current.scenario;
 
-    // Software WebGL detection per threejs skill
-    const isSoftwareGl = (() => {
-      const probeCanvas = document.createElement('canvas');
-      const gl = probeCanvas.getContext('webgl2');
-      if (!gl) return true;
-      const ext = gl.getExtension('WEBGL_debug_renderer_info');
-      const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
-      const gpu = String(gl.getParameter(param));
-      gl.getExtension('WEBGL_lose_context')?.loseContext();
-      return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
-    })();
+    // Cached session-wide software WebGL detection (avoids repeated probe contexts across StrictMode)
+    const isSoftwareGl = detectSoftwareWebGL();
 
     const width = container.clientWidth || window.innerWidth;
     const height = container.clientHeight || window.innerHeight;
 
-    const renderer = new THREE.WebGLRenderer({
-      antialias: !isSoftwareGl,
-      powerPreference: 'high-performance',
-      preserveDrawingBuffer: isSoftwareGl,
-    });
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({
+        antialias: !isSoftwareGl,
+        powerPreference: 'high-performance',
+        preserveDrawingBuffer: isSoftwareGl,
+      });
+    } catch (err) {
+      console.warn('WebGLRenderer initialization failed:', err);
+      queueMicrotask(() => setContextLost(true));
+      return;
+    }
     renderer.setSize(width, height);
     renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -609,6 +666,10 @@ export default function TwinViewport({
 
     const skyDome = buildAtmosphericSkyDome(sunDir, horizonHex);
     scene.add(skyDome.mesh);
+
+    const rainSystem = createWeatherRainSystem(isSoftwareGl);
+    scene.add(rainSystem.group);
+    let appliedWeatherId: WeatherPresetId | null = null;
 
     const pmremGenerator = new THREE.PMREMGenerator(renderer);
     const roomEnv = new RoomEnvironment();
@@ -694,6 +755,14 @@ export default function TwinViewport({
       isSoftwareGl
     );
     scene.add(polyhavenNature.group);
+
+    // Coastal Modern Tourist Resort, Twin-Bank Foothill Town, Roads, Valley Bridge, & 70 Reactive NPCs
+    const urbanAndCoastSystem = createUrbanAndCoastSystem(
+      mountScenario,
+      maxAnisotropy,
+      isSoftwareGl
+    );
+    scene.add(urbanAndCoastSystem.group);
 
     // 3D Landslide boulders, uprooted trunks, dust cloud & flood bore wave
     const landslideSystem = createLandslideSystem(mountScenario, maxAnisotropy);
@@ -903,6 +972,21 @@ export default function TwinViewport({
       buoys.push(bGrp);
       confluenceMarkerGroup.add(bGrp);
     }
+    const rescueLights = createRescueLightsSystem(scene, isSoftwareGl, buoys.length);
+    const soundscape = new HydroSoundscape();
+    soundscape.setEnabled(audioEnabledRef.current);
+    soundscapeRef.current = soundscape;
+    let lastObservedPhase: string = simStateRef.current.phase;
+    const stationGroundY = Math.max(
+      0.2,
+      groundHeightAt(rescueStation.position.x, rescueStation.position.z, mountScenario)
+    );
+    _stationBeaconPos.set(
+      rescueStation.position.x - 4.2,
+      stationGroundY + 6.05,
+      rescueStation.position.z + 2.2
+    );
+    const buoyWorldPositions = buoys.map((b) => b.position);
 
     const arcPts: THREE.Vector3[] = [];
     const arcSpan = confluencePt.estuaryHalfWidthM * 0.88;
@@ -939,12 +1023,16 @@ export default function TwinViewport({
       );
       _raycaster.setFromCamera(_pointerNdc, camera);
       if (_raycaster.ray.intersectPlane(_waterPlane, _waterHit)) {
+        const activeTool = interactionToolRef.current;
         waterSystem.addDrop(
           _waterHit.x,
           _waterHit.z,
-          e.type === 'pointerdown' ? 0.032 : 0.022,
-          e.type === 'pointerdown' ? 0.038 : 0.016
+          e.type === 'pointerdown' ? 0.036 : 0.022,
+          e.type === 'pointerdown' ? 0.044 : 0.016
         );
+        if (activeTool !== 'view' && e.type === 'pointerdown') {
+          onWaterInteractRef.current?.(_waterHit.x, _waterHit.z, activeTool);
+        }
       }
     };
     renderer.domElement.addEventListener('pointerdown', onPointerRipple);
@@ -1165,6 +1253,13 @@ export default function TwinViewport({
     humanRig.group.scale.setScalar(1.2);
     scene.add(humanRig.group);
 
+    // Multi-survivor rescue queue registry (zero-GC add/update/dispose)
+    const queuedHumanGroup = new THREE.Group();
+    scene.add(queuedHumanGroup);
+    const queuedHumanRegistry = new Map<string, ReturnType<typeof buildHumanModel>>();
+    const _activeQueuedIds = new Set<string>();
+    let lastObservedEventId: string | null = simStateRef.current.events[0]?.id ?? null;
+
     // Drone shadow/ground projection disc
     const shadowTex = createRadialGlowTexture('rgba(0,0,0,0.45)');
     const droneShadow = new THREE.Mesh(
@@ -1248,13 +1343,36 @@ export default function TwinViewport({
     );
     scene.add(routeLine);
 
-    // Pre-compile shaders on GPU devices
-    if (!isSoftwareGl) {
-      renderer.compile(scene, camera);
-    }
+    let frameId = 0;
+    let disposed = false;
+    let isContextLost = isRendererContextLost(renderer);
+    let hasPreCompiled = false;
+
+    const detachContextHandlers = attachWebGLContextHandlers(
+      renderer,
+      () => {
+        isContextLost = true;
+        cancelAnimationFrame(frameId);
+        clearTimeout(frameId);
+        frameId = 0;
+        if (!disposed) {
+          setContextLost(true);
+        }
+      },
+      () => {
+        isContextLost = false;
+        hasPreCompiled = false;
+        if (!disposed) {
+          setContextLost(false);
+          if (frameId === 0) {
+            frameId = isSoftwareGl ? window.setTimeout(tick, 80) : requestAnimationFrame(tick);
+          }
+        }
+      }
+    );
 
     const onResize = () => {
-      if (!container) return;
+      if (!container || disposed || isContextLost || isRendererContextLost(renderer)) return;
       const w = container.clientWidth || window.innerWidth;
       const h = container.clientHeight || window.innerHeight;
       const aspect = w / h;
@@ -1267,8 +1385,6 @@ export default function TwinViewport({
     onResize();
     window.addEventListener('resize', onResize);
 
-    let frameId = 0;
-    let disposed = false;
     const startMs = performance.now();
     let lastMs = startMs;
     let lastWakeDropElapsed = -1;
@@ -1277,6 +1393,7 @@ export default function TwinViewport({
     let prevHumanX = mountScenario.humanStart.x;
     let prevHumanZ = mountScenario.humanStart.z;
     let prevLandslidePhase = simStateRef.current.landslide.phase;
+    let prevFloodWashActive = false;
 
     // 60fps smoothed render poses bridging 10Hz physics ticks without micro-stutter
     const smoothDronePos = {
@@ -1309,18 +1426,28 @@ export default function TwinViewport({
     let smoothHumanHeading = simStateRef.current.human.headingRad;
 
     let swTickCounter = 0;
+    let ambientWorldLife = simStateRef.current.worldLife;
+    let lastSimLifeRef = simStateRef.current.worldLife;
 
     function afterDraw(cb: () => void) {
+      if (disposed || isContextLost || isRendererContextLost(renderer)) return;
       const gl = renderer.getContext() as WebGL2RenderingContext;
-      const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      const sync = gl.fenceSync ? gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0) : null;
+      if (!sync) {
+        frameId = window.setTimeout(cb, 340);
+        return;
+      }
       gl.flush();
       const poll = () => {
-        if (disposed) return;
-        const status = sync ? gl.getSyncParameter(sync, gl.SYNC_STATUS) : gl.SIGNALED;
+        if (disposed || isContextLost || isRendererContextLost(renderer)) {
+          gl.deleteSync(sync);
+          return;
+        }
+        const status = gl.getSyncParameter(sync, gl.SYNC_STATUS);
         if (status === gl.UNSIGNALED) {
           frameId = window.setTimeout(poll, 14);
         } else {
-          if (sync) gl.deleteSync(sync);
+          gl.deleteSync(sync);
           frameId = window.setTimeout(cb, 340);
         }
       };
@@ -1455,16 +1582,73 @@ export default function TwinViewport({
         }
       }
 
-      if (!isSoftwareGl || camera.position.x > -700) {
+      // Couple live 2D SWE solver tailrace/gorge gauges & dam discharge to main river flood wave
+      const sweSnap = sweSnapshotRef?.current ?? null;
+      let sweTailDepthRise = 0;
+      let sweVelocityBoost = 0;
+      let sweWaveAmp = 0.25;
+      if (sweSnap && sweSnap.stepCount > 0) {
+        const tailGauge = sweSnap.gaugeReadings.find((g) => g.id === 'gauge_tailrace');
+        const gorgeGauge = sweSnap.gaugeReadings.find((g) => g.id === 'gauge_gorge_mid');
+        const peakGaugeDepth = Math.max(tailGauge?.waterDepthM ?? 0, gorgeGauge?.waterDepthM ?? 0);
+        sweTailDepthRise = Math.max(0, Math.min(3.4, (peakGaugeDepth - 2.6) * 0.42));
+        sweVelocityBoost = Math.max(
+          0,
+          Math.min(2.6, Math.max(tailGauge?.speedMps ?? 0, gorgeGauge?.speedMps ?? 0) * 0.22)
+        );
+        sweWaveAmp = Math.max(
+          0.22,
+          Math.min(1.65, 0.22 + sweSnap.outflowTotalM3s / 1800)
+        );
+      }
+      const damOutflow = damTelemetryRef.current?.qOutflowTotalM3s ?? 0;
+      const damFloodRise =
+        damOutflow > 480 ? Math.min(2.8, ((damOutflow - 480) / 1400) * 1.45) : 0;
+      const effectiveFloodRise = Math.max(floodRise, damFloodRise, sweTailDepthRise);
+      const effectiveSurgeFrontX =
+        sim.landslide.surgeWaveX !== null
+          ? sim.landslide.surgeWaveX
+          : effectiveFloodRise > 0.22
+            ? -205 + ((elapsed * (18 + effectiveFloodRise * 12)) % 920)
+            : null;
+      const coupledCurrentSpeed = Math.max(
+        sim.effectiveCurrentSpeedMps,
+        sim.effectiveCurrentSpeedMps + sweVelocityBoost * 0.35
+      );
+      const camDistSq = camera.position.lengthSq();
+      const enableCaustics = !isSoftwareGl && camDistSq < 380 * 380;
+
+      waterSystem.setFloodWave(effectiveFloodRise, effectiveSurgeFrontX);
+
+      if (
+        !isContextLost &&
+        !isRendererContextLost(renderer) &&
+        (!isSoftwareGl || camera.position.x > -700)
+      ) {
         waterSystem.step(
           renderer,
           elapsed,
-          sim.effectiveCurrentSpeedMps,
+          coupledCurrentSpeed,
           sim.effectiveTurbidity,
           sim.config.sunGlare,
-          floodRise,
+          effectiveFloodRise,
+          dt,
+          enableCaustics
+        );
+      }
+
+      if (effectiveFloodRise > 0.35) {
+        prevFloodWashActive = true;
+        natureSystem.updateFloodWash(
+          effectiveSurgeFrontX,
+          effectiveFloodRise,
+          coupledCurrentSpeed,
+          elapsed,
           dt
         );
+      } else if (prevFloodWashActive && effectiveFloodRise <= 0.05) {
+        prevFloodWashActive = false;
+        natureSystem.resetFloodWash();
       }
 
       const currentDepth = damTelemetryRef.current ? damTelemetryRef.current.waterDepthM : 62.0;
@@ -1481,11 +1665,59 @@ export default function TwinViewport({
         Math.min(combinedOvertop > 0.05 ? 24.5 : 16.0, rawReservoirDelta)
       );
 
+      const activeWeather = WEATHER_PRESETS[weatherPresetRef.current] ?? WEATHER_PRESETS.clear;
+      if (appliedWeatherId !== activeWeather.id) {
+        appliedWeatherId = activeWeather.id;
+        _weatherSunDir.set(
+          activeWeather.sunDir[0],
+          activeWeather.sunDir[1],
+          activeWeather.sunDir[2]
+        ).normalize();
+        skyDome.setAtmosphere({
+          sunDir: _weatherSunDir,
+          horizonHex: activeWeather.horizonHex,
+          zenithHex: activeWeather.zenithHex,
+          midSkyHex: activeWeather.midSkyHex,
+          cloudCover: activeWeather.cloudCover,
+          cloudDarkness: activeWeather.cloudDarkness,
+        });
+        sunLight.position.copy(_weatherSunDir).multiplyScalar(560);
+        sunLight.color.setHex(activeWeather.sunColorHex);
+        hemiLight.color.setHex(activeWeather.hemiSkyHex);
+        hemiLight.groundColor.setHex(activeWeather.hemiGroundHex);
+        rimLight.intensity = activeWeather.rimIntensity;
+        renderer.setClearColor(activeWeather.horizonHex, 1);
+        (scene.background as THREE.Color).setHex(activeWeather.horizonHex);
+        const fog = scene.fog as THREE.FogExp2 | null;
+        if (fog) {
+          fog.color.setHex(activeWeather.horizonHex);
+          fog.density = activeWeather.fogDensity;
+        }
+        renderer.toneMappingExposure = activeWeather.exposure;
+      }
+
+      const lightningFlash = rainSystem.update(
+        camera.position,
+        dt,
+        elapsed,
+        activeWeather.rainIntensity,
+        sim.config.windSpeedMps
+      );
+      sunLight.intensity = activeWeather.sunIntensity + lightningFlash * 2.4;
+      hemiLight.intensity = activeWeather.hemiIntensity + lightningFlash * 1.1;
+
       skyDome.update(elapsed);
-      watershedWater.update(elapsed, sim.effectiveCurrentSpeedMps, floodRise, reservoirRiseM);
+      watershedWater.update(
+        elapsed,
+        coupledCurrentSpeed,
+        effectiveFloodRise,
+        reservoirRiseM,
+        effectiveSurgeFrontX,
+        sweWaveAmp
+      );
       damSystem.update(
         elapsed,
-        sim.effectiveCurrentSpeedMps,
+        coupledCurrentSpeed,
         combinedOvertop,
         damInputsRef.current?.sluiceGateOpenPct,
         damInputsRef.current?.spillwayGateOpenPct,
@@ -1493,6 +1725,23 @@ export default function TwinViewport({
       );
       oceanSystem.update(elapsed, sim.config.windSpeedMps, sim.config.sunGlare);
       landslideSystem.update(sim.landslide, elapsed, sim.scenario);
+
+      if (sim.worldLife !== lastSimLifeRef) {
+        ambientWorldLife = sim.worldLife;
+        lastSimLifeRef = sim.worldLife;
+      } else if (!sim.running && !rf) {
+        ambientWorldLife = stepWorldLife(
+          ambientWorldLife,
+          sim.scenario,
+          sim.config,
+          elapsed,
+          dt,
+          floodRise,
+          sim.landslide.active,
+          sim.hydrologicalMode
+        );
+      }
+      urbanAndCoastSystem.update(ambientWorldLife, elapsed);
 
       // Gentle buoyant heave on river-ocean confluence hydrographic buoys
       for (let bi = 0; bi < buoys.length; bi++) {
@@ -1631,6 +1880,85 @@ export default function TwinViewport({
         showWindVectorsRef.current
       );
 
+      // Update rescue lights (drone searchlight, USV bow headlight/strobe, buoy & station beacons)
+      _droneLightPos.set(smoothDronePos.x, smoothDronePos.y, smoothDronePos.z);
+      _usvLightPos.set(smoothUsvX, usvWaterY, smoothUsvZ);
+      const hasTargetLock =
+        sim.human.present &&
+        (sim.phase === 'target_acquired' ||
+          sim.phase === 'usv_dispatched' ||
+          sim.phase === 'rescue_approach' ||
+          sim.phase === 'rescue_complete');
+      if (hasTargetLock) {
+        _droneLightTarget.set(humanX, humanY, humanZ);
+      }
+      rescueLights.update({
+        elapsed,
+        beaconBoost: activeWeather.beaconBoost,
+        droneWorldPos: _droneLightPos,
+        droneTargetPos: hasTargetLock ? _droneLightTarget : null,
+        usvWorldPos: _usvLightPos,
+        usvHeadingRad: smoothUsvHeading,
+        buoyPositions: buoyWorldPositions,
+        stationBeaconPos: _stationBeaconPos,
+        isMissionActive: sim.running || !!rf,
+      });
+
+      // Update procedural Web Audio soundscape & SAR milestone chimes
+      soundscape.update({
+        rainIntensity: activeWeather.rainIntensity,
+        windSpeedMps: sim.config.windSpeedMps,
+        currentSpeedMps: coupledCurrentSpeed,
+        floodWaterRiseM: effectiveFloodRise,
+        droneActive: sim.running || !!rf,
+        lightningFlash,
+      });
+      if (sim.phase !== lastObservedPhase) {
+        if (sim.phase === 'target_acquired') soundscape.playCue('target_acquired');
+        else if (sim.phase === 'rescue_complete') soundscape.playCue('rescue_complete');
+        lastObservedPhase = sim.phase;
+      }
+      const newestEvt = sim.events[0];
+      if (newestEvt && newestEvt.id !== lastObservedEventId) {
+        lastObservedEventId = newestEvt.id;
+        if (newestEvt.title.startsWith('Dropped ')) {
+          soundscape.playCue('hazard_drop');
+        } else if (newestEvt.title.startsWith('Next survivor queued') || newestEvt.title.startsWith('Priority switched')) {
+          soundscape.playCue('queue_next');
+        } else if (newestEvt.severity === 'alert' || newestEvt.severity === 'warning') {
+          if (!newestEvt.title.startsWith('Target Acquired')) {
+            soundscape.playCue('warning_alert');
+          }
+        }
+      }
+
+      // Sync queued multi-survivor rigs in water
+      _activeQueuedIds.clear();
+      const qList = sim.rescueQueue ?? [];
+      for (const qh of qList) {
+        _activeQueuedIds.add(qh.id);
+        let rig = queuedHumanRegistry.get(qh.id);
+        if (!rig) {
+          rig = buildHumanModel();
+          rig.group.scale.setScalar(1.1);
+          queuedHumanRegistry.set(qh.id, rig);
+          queuedHumanGroup.add(rig.group);
+        }
+        rig.group.position.set(qh.x, qh.y + Math.sin(elapsed * 2.2 + qh.strokePhase) * 0.05, qh.z);
+        rig.group.rotation.y = -qh.headingRad;
+        rig.torso.rotation.z = -0.3 + Math.sin(qh.strokePhase) * 0.14;
+        rig.leftArm.rotation.z = -2.0 + Math.sin(qh.strokePhase * 1.4) * 0.6;
+        rig.rightArm.rotation.z = 2.0 - Math.cos(qh.strokePhase * 1.4) * 0.6;
+        rig.splashRing.scale.setScalar(1.15 + 0.2 * Math.sin(elapsed * 3.0 + qh.strokePhase));
+      }
+      for (const [id, rig] of queuedHumanRegistry.entries()) {
+        if (!_activeQueuedIds.has(id)) {
+          queuedHumanGroup.remove(rig.group);
+          disposeObjectGroup(rig.group);
+          queuedHumanRegistry.delete(id);
+        }
+      }
+
       // Update Human-in-Water pose & articulated distress/swimming strokes
       humanRig.group.visible = sim.human.present;
       if (sim.human.present) {
@@ -1753,6 +2081,15 @@ export default function TwinViewport({
           // Scenic camera angle overlooking the widened SAR river corridor & green banks
           _camGoal.set(-58, 56, 128);
           _targetGoal.set(-10, 0.5, 0);
+        } else if (preset === 'coastal_resort') {
+          const ca = urbanAndCoastSystem.plan.coastAnchors.northBeach;
+          _camGoal.set(ca.x - 165, 68, ca.z + 185);
+          _targetGoal.set(ca.x + 15, 3, ca.z - 25);
+        } else if (preset === 'foothill_city') {
+          const fc = urbanAndCoastSystem.plan.coastAnchors.foothillNorthCenter;
+          const bc = urbanAndCoastSystem.plan.coastAnchors.bridgeCenter;
+          _camGoal.set(fc.x - 240, 145, fc.z + 240);
+          _targetGoal.set((fc.x + bc.x) * 0.5 + 30, 22, (fc.z + bc.z) * 0.48);
         } else if (preset === 'custom_point' && customPointRef.current) {
           const cx = customPointRef.current.x;
           const cz = customPointRef.current.z;
@@ -1804,6 +2141,8 @@ export default function TwinViewport({
           preset === 'dam_upstream' ||
           preset === 'ocean_delta' ||
           preset === 'river_ponds' ||
+          preset === 'coastal_resort' ||
+          preset === 'foothill_city' ||
           preset === 'custom_point' ||
           preset === 'tactical_top'
         ) {
@@ -1827,6 +2166,7 @@ export default function TwinViewport({
     }
 
     function renderOnboardFeeds() {
+      if (disposed || isContextLost || isRendererContextLost(renderer)) return;
       const droneCanvas = droneCamCanvasRef.current;
       const usvCanvas = usvCamCanvasRef.current;
       if (!droneCanvas && !usvCanvas) return;
@@ -1855,135 +2195,176 @@ export default function TwinViewport({
       renderer.setViewport(0, vpH - feedH, feedW, feedH);
       renderer.setScissor(0, vpH - feedH, feedW, feedH);
 
-      if (droneCanvas) {
-        const dPos = rf ? rf.dronePos : sim.drone.position;
-        const dHead = rf ? rf.droneHeading : sim.drone.headingRad;
-        const gYaw = rf ? rf.droneGimbalYawRad : sim.drone.gimbalYawRad;
-        const gPitch = rf ? rf.droneGimbalPitchRad : sim.drone.gimbalPitchRad;
-        const yaw = dHead + gYaw;
+      try {
+        if (droneCanvas && !isRendererContextLost(renderer)) {
+          const dPos = rf ? rf.dronePos : sim.drone.position;
+          const dHead = rf ? rf.droneHeading : sim.drone.headingRad;
+          const gYaw = rf ? rf.droneGimbalYawRad : sim.drone.gimbalYawRad;
+          const gPitch = rf ? rf.droneGimbalPitchRad : sim.drone.gimbalPitchRad;
+          const yaw = dHead + gYaw;
 
-        _onboardPos.set(
-          dPos.x + Math.cos(dHead) * 0.45,
-          dPos.y - 0.35,
-          dPos.z + Math.sin(dHead) * 0.45
-        );
-        const horiz = Math.cos(gPitch);
-        _onboardLook.set(
-          _onboardPos.x + Math.cos(yaw) * horiz * 14,
-          _onboardPos.y + Math.sin(gPitch) * 14,
-          _onboardPos.z + Math.sin(yaw) * horiz * 14
-        );
-        droneCamera.position.copy(_onboardPos);
-        droneCamera.lookAt(_onboardLook);
-        droneCamera.updateMatrixWorld();
-
-        droneRig.group.visible = false;
-        renderer.render(scene, droneCamera);
-        droneRig.group.visible = true;
-
-        const ctx = droneCanvas.getContext('2d', { willReadFrequently: true });
-        if (ctx) {
-          ctx.drawImage(
-            renderer.domElement,
-            0,
-            0,
-            Math.round(feedW * dpr),
-            Math.round(feedH * dpr),
-            0,
-            0,
-            feedW,
-            feedH
+          _onboardPos.set(
+            dPos.x + Math.cos(dHead) * 0.45,
+            dPos.y - 0.35,
+            dPos.z + Math.sin(dHead) * 0.45
           );
-          renderOnboardOverlay(
-            ctx,
-            feedW,
-            feedH,
-            droneCamThermalRef.current,
-            droneCamera,
-            humanPos,
-            trackLabel,
-            '#22d3ee'
+          const horiz = Math.cos(gPitch);
+          _onboardLook.set(
+            _onboardPos.x + Math.cos(yaw) * horiz * 14,
+            _onboardPos.y + Math.sin(gPitch) * 14,
+            _onboardPos.z + Math.sin(yaw) * horiz * 14
           );
+          droneCamera.position.copy(_onboardPos);
+          droneCamera.lookAt(_onboardLook);
+          droneCamera.updateMatrixWorld();
+
+          droneRig.group.visible = false;
+          renderer.render(scene, droneCamera);
+          droneRig.group.visible = true;
+
+          const ctx = droneCanvas.getContext('2d', { willReadFrequently: true });
+          if (ctx) {
+            ctx.drawImage(
+              renderer.domElement,
+              0,
+              0,
+              Math.round(feedW * dpr),
+              Math.round(feedH * dpr),
+              0,
+              0,
+              feedW,
+              feedH
+            );
+            renderOnboardOverlay(
+              ctx,
+              feedW,
+              feedH,
+              droneCamThermalRef.current,
+              droneCamera,
+              humanPos,
+              trackLabel,
+              '#22d3ee'
+            );
+          }
         }
-      }
 
-      if (usvCanvas) {
-        const ux = rf ? rf.usvX : sim.usv.x;
-        const uz = rf ? rf.usvZ : sim.usv.z;
-        const uHead = rf ? rf.usvHeading : sim.usv.headingRad;
-        const feedFloodRise = sim.landslide.floodWaterRiseM ?? 0;
-        const usvFeedWaterY = waterSurfaceYAt(ux, uz, sim.scenario, feedFloodRise);
+        if (usvCanvas && !isRendererContextLost(renderer)) {
+          const ux = rf ? rf.usvX : sim.usv.x;
+          const uz = rf ? rf.usvZ : sim.usv.z;
+          const uHead = rf ? rf.usvHeading : sim.usv.headingRad;
+          const feedFloodRise = sim.landslide.floodWaterRiseM ?? 0;
+          const usvFeedWaterY = waterSurfaceYAt(ux, uz, sim.scenario, feedFloodRise);
 
-        _onboardPos.set(
-          ux + Math.cos(uHead) * 1.35,
-          usvFeedWaterY + 1.95,
-          uz + Math.sin(uHead) * 1.35
-        );
-        _onboardLook.set(
-          _onboardPos.x + Math.cos(uHead) * 18,
-          usvFeedWaterY + 0.65,
-          _onboardPos.z + Math.sin(uHead) * 18
-        );
-        usvCamera.position.copy(_onboardPos);
-        usvCamera.lookAt(_onboardLook);
-        usvCamera.updateMatrixWorld();
-
-        usvRig.group.visible = false;
-        renderer.render(scene, usvCamera);
-        usvRig.group.visible = true;
-
-        const ctx = usvCanvas.getContext('2d', { willReadFrequently: true });
-        if (ctx) {
-          ctx.drawImage(
-            renderer.domElement,
-            0,
-            0,
-            Math.round(feedW * dpr),
-            Math.round(feedH * dpr),
-            0,
-            0,
-            feedW,
-            feedH
+          _onboardPos.set(
+            ux + Math.cos(uHead) * 1.35,
+            usvFeedWaterY + 1.95,
+            uz + Math.sin(uHead) * 1.35
           );
-          renderOnboardOverlay(
-            ctx,
-            feedW,
-            feedH,
-            usvCamThermalRef.current,
-            usvCamera,
-            humanPos,
-            trackLabel,
-            '#fb923c'
+          _onboardLook.set(
+            _onboardPos.x + Math.cos(uHead) * 18,
+            usvFeedWaterY + 0.65,
+            _onboardPos.z + Math.sin(uHead) * 18
           );
+          usvCamera.position.copy(_onboardPos);
+          usvCamera.lookAt(_onboardLook);
+          usvCamera.updateMatrixWorld();
+
+          usvRig.group.visible = false;
+          renderer.render(scene, usvCamera);
+          usvRig.group.visible = true;
+
+          const ctx = usvCanvas.getContext('2d', { willReadFrequently: true });
+          if (ctx) {
+            ctx.drawImage(
+              renderer.domElement,
+              0,
+              0,
+              Math.round(feedW * dpr),
+              Math.round(feedH * dpr),
+              0,
+              0,
+              feedW,
+              feedH
+            );
+            renderOnboardOverlay(
+              ctx,
+              feedW,
+              feedH,
+              usvCamThermalRef.current,
+              usvCamera,
+              humanPos,
+              trackLabel,
+              '#fb923c'
+            );
+          }
         }
+      } finally {
+        renderer.setScissorTest(false);
+        renderer.setViewport(0, 0, vpW, vpH);
+        windVectorSystem.setOnboardCameraMode(false);
       }
-
-      renderer.setScissorTest(false);
-      renderer.setViewport(0, 0, vpW, vpH);
-      windVectorSystem.setOnboardCameraMode(false);
     }
 
+    let emaFrameMs = 16.7;
+    let currentAdaptiveDpr = isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2);
+    const maxNativeDpr = isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2);
+    let lastQualityTuneMs = 0;
+
     function tick() {
-      if (disposed) return;
+      frameId = 0;
+      if (disposed || isContextLost || isRendererContextLost(renderer)) return;
+
+      if (!hasPreCompiled && !isSoftwareGl) {
+        hasPreCompiled = true;
+        renderer.compile(scene, camera);
+        if (disposed || isContextLost || isRendererContextLost(renderer)) return;
+      }
+
       const nowMs = performance.now();
-      const dt = Math.min(0.1, Math.max(0.001, (nowMs - lastMs) / 1000));
+      const rawDtMs = nowMs - lastMs;
+      const dt = Math.min(0.1, Math.max(0.001, rawDtMs / 1000));
       const elapsed = (nowMs - startMs) / 1000;
       lastMs = nowMs;
       swTickCounter += 1;
+
+      if (!isSoftwareGl && rawDtMs > 1 && rawDtMs < 200) {
+        emaFrameMs = emaFrameMs * 0.92 + rawDtMs * 0.08;
+        if (nowMs - lastQualityTuneMs > 1500) {
+          let nextDpr = currentAdaptiveDpr;
+          if (emaFrameMs > 30 && currentAdaptiveDpr > 1.0) {
+            nextDpr = Math.max(1.0, Number((currentAdaptiveDpr - 0.25).toFixed(2)));
+          } else if (emaFrameMs < 18 && currentAdaptiveDpr < maxNativeDpr) {
+            nextDpr = Math.min(maxNativeDpr, Number((currentAdaptiveDpr + 0.25).toFixed(2)));
+          }
+          if (nextDpr !== currentAdaptiveDpr) {
+            currentAdaptiveDpr = nextDpr;
+            renderer.setPixelRatio(currentAdaptiveDpr);
+            lastQualityTuneMs = nowMs;
+          }
+        }
+        // Throttle shadow map rebuilds gently when frame times stay heavy
+        renderer.shadowMap.autoUpdate = emaFrameMs < 28 || swTickCounter % 2 === 0;
+      }
+
       syncSceneFromSimulation(dt, elapsed);
+      if (disposed || isContextLost || isRendererContextLost(renderer)) return;
+
       waterSystem.setRefractionEnabled(false);
       if (!isSoftwareGl || swTickCounter % 5 === 2) {
         renderOnboardFeeds();
+        if (disposed || isContextLost || isRendererContextLost(renderer)) return;
       }
-      const nearSarValley = !isSoftwareGl && camera.position.length() < 340;
+      const nearSarValley = !isSoftwareGl && camera.position.lengthSq() < 340 * 340;
       if (nearSarValley) {
         natureSystem.setRefractionPass(true);
         polyhavenNature.setRefractionPass(true);
         waterSystem.renderRefraction(renderer, scene, camera, waterMesh);
         natureSystem.setRefractionPass(false);
         polyhavenNature.setRefractionPass(false);
+        if (disposed || isContextLost || isRendererContextLost(renderer)) return;
       }
       renderer.render(scene, camera);
+      if (disposed || isContextLost || isRendererContextLost(renderer)) return;
 
       if (isSoftwareGl) {
         afterDraw(tick);
@@ -1992,33 +2373,44 @@ export default function TwinViewport({
       }
     }
 
+    // Defer first render out of mount effect so React StrictMode double-mount cleanup cancels cleanly
     if (isSoftwareGl) {
       frameId = window.setTimeout(tick, 80);
     } else {
-      tick();
+      frameId = requestAnimationFrame(tick);
     }
 
     return () => {
       disposed = true;
       cancelAnimationFrame(frameId);
       clearTimeout(frameId);
+      detachContextHandlers();
       renderer.domElement.removeEventListener('pointerdown', onPointerRipple);
       renderer.domElement.removeEventListener('pointermove', onPointerRipple);
       controls.removeEventListener('start', onControlStart);
       window.removeEventListener('resize', onResize);
       controls.dispose();
       skyDome.dispose();
+      rainSystem.dispose();
+      rescueLights.dispose();
+      soundscape.dispose();
+      if (soundscapeRef.current === soundscape) soundscapeRef.current = null;
       terrainMesh.geometry.dispose();
       (terrainMesh.material as THREE.Material).dispose();
       soilMaps.dispose();
       natureSystem.dispose();
       polyhavenNature.dispose();
+      urbanAndCoastSystem.dispose();
       landslideSystem.dispose();
       damSystem.dispose();
       for (const grp of obstacleRegistry.values()) {
         disposeObjectGroup(grp);
       }
       obstacleRegistry.clear();
+      for (const rig of queuedHumanRegistry.values()) {
+        disposeObjectGroup(rig.group);
+      }
+      queuedHumanRegistry.clear();
       watershedWater.dispose();
       buoyHullGeo.dispose();
       buoyHullMat.dispose();
@@ -2058,10 +2450,16 @@ export default function TwinViewport({
       sceneRef.current = null;
       envTarget.dispose();
       renderer.dispose();
+      renderer.domElement.width = 1;
+      renderer.domElement.height = 1;
+      if (renderer.domElement.parentNode === container) {
+        container.removeChild(renderer.domElement);
+      }
     };
   }, [
     scenario.id,
     simStateRef,
+    sweSnapshotRef,
     droneCamCanvasRef,
     usvCamCanvasRef,
     droneCamThermalRef,
@@ -2069,15 +2467,28 @@ export default function TwinViewport({
   ]);
 
   const activeCustomUsv = placedModels.find((p) => p.replaceUsv);
+  const t = UI_STRINGS[uiLang];
 
   return (
-    <div
-      ref={mountRef}
-      data-testid="digital-twin-viewport"
-      data-placed-models={placedModels.length}
-      data-wind-vectors={showWindVectors ? 'on' : 'off'}
-      data-usv-model={activeCustomUsv ? activeCustomUsv.modelName : 'default'}
-      className="fixed inset-0 w-screen h-screen overflow-hidden bg-[#07090E]"
-    />
+    <div className="fixed inset-0 w-screen h-screen overflow-hidden bg-[#07090E]">
+      <div
+        ref={mountRef}
+        data-testid="digital-twin-viewport"
+        data-placed-models={placedModels.length}
+        data-wind-vectors={showWindVectors ? 'on' : 'off'}
+        data-weather={weatherPreset}
+        data-tool={interactionTool}
+        data-usv-model={activeCustomUsv ? activeCustomUsv.modelName : 'default'}
+        className={`w-full h-full ${interactionTool !== 'view' ? 'cursor-crosshair' : ''}`}
+      />
+      {contextLost && (
+        <div className="absolute inset-0 flex items-center justify-center bg-[#07090E]/90 text-slate-200 z-50">
+          <div className="border border-cyan-500/40 bg-[#0B1322] px-6 py-4 rounded-lg text-center">
+            <p className="text-sm font-medium text-cyan-300">{t.contextPaused}</p>
+            <p className="text-xs text-slate-400 mt-1">{t.contextRestoring}</p>
+          </div>
+        </div>
+      )}
+    </div>
   );
 }

@@ -588,7 +588,7 @@ function clampToNavigableWater(
 
   let best: Vec2 | null = null;
   let bestDepth = 0.34;
-  for (const radius of [3, 8]) {
+  for (const radius of [3, 8, 14, 24]) {
     for (let i = 0; i < 8; i++) {
       const ang = (i / 8) * Math.PI * 2;
       const sx = Math.max(minX, Math.min(maxX, fromX + Math.cos(ang) * radius));
@@ -599,6 +599,7 @@ function clampToNavigableWater(
         best = { x: sx, z: sz };
       }
     }
+    if (best) break;
   }
   if (fromX <= macroCoastlineX(fromZ, scenario.id) + 40) {
     const centerZ = macroRiverCenterZ(fromX, scenario.id);
@@ -768,54 +769,120 @@ export function stepUsv(
   const inRiver = usv.x < coastX;
   const riverCz = inRiver ? macroRiverCenterZ(usv.x, scenario.id) : 0;
 
+  const lookaheadDist = Math.max(
+    22,
+    Math.min(48, Math.max(usv.speedMps, effectiveMaxSpeed * 0.65) * 3.8)
+  );
+
   for (const obs of scenario.obstacles) {
     const relX = obs.x - usv.x;
     const relZ = obs.z - usv.z;
     const dist = Math.hypot(relX, relZ);
-    const guard = obs.radius + config.safetyMarginM + 2.0;
+    const guard = obs.radius + config.safetyMarginM + 2.2;
 
-    // 1. Forward predictive corridor lookahead (up to 24m)
+    // 1. Speed-scaled forward predictive corridor lookahead
     const longDist = relX * fwdX + relZ * fwdZ;
     const latDist = relX * rightX + relZ * rightZ;
 
-    if (longDist > 0 && longDist < 24 && Math.abs(latDist) < guard + 1.2) {
-      // Throttle speed proportionally when approaching an obstacle in front
-      const headwayRatio = Math.max(0.4, longDist / 24);
+    if (longDist > 0 && longDist < lookaheadDist && Math.abs(latDist) < guard + 1.5) {
+      const headwayRatio = Math.max(0.35, longDist / lookaheadDist);
       speedScale = Math.min(speedScale, headwayRatio);
 
-      // Tangential curl vortex: steer smoothly around the obstacle rather than stopping head-on
-      // If in river channel, curl towards river centerline for safety; in sea, curl away from obstacle center
-      const curlDir = inRiver
-        ? (obs.z >= riverCz ? -1 : 1) // steer towards river center
-        : (latDist <= 0 ? 1 : -1);    // steer away from obstacle lateral side
+      // Compare navigable water clearance on left vs right side to commit cleanly without oscillating
+      let curlDir: number;
+      if (inRiver && Math.abs(obs.z - riverCz) > 1.2) {
+        curlDir = obs.z >= riverCz ? -1 : 1;
+      } else {
+        const sideProbeDist = Math.max(guard + 2.0, 5.5);
+        const rightDepth = sampleWaterField(
+          obs.x + rightX * sideProbeDist,
+          obs.z + rightZ * sideProbeDist,
+          config,
+          scenario,
+          timeS,
+          floodWaterRiseM
+        ).depthM;
+        const leftDepth = sampleWaterField(
+          obs.x - rightX * sideProbeDist,
+          obs.z - rightZ * sideProbeDist,
+          config,
+          scenario,
+          timeS,
+          floodWaterRiseM
+        ).depthM;
+        if (Math.abs(rightDepth - leftDepth) > 0.35) {
+          curlDir = rightDepth > leftDepth ? 1 : -1;
+        } else {
+          curlDir = latDist <= 0 ? 1 : -1;
+        }
+      }
 
-      const curlMag = ((24 - longDist) / 24) * 3.8;
+      const curlMag = ((lookaheadDist - longDist) / lookaheadDist) * 4.4;
       avoidVx += rightX * curlDir * curlMag;
       avoidVz += rightZ * curlDir * curlMag;
     }
 
     // 2. Radial proximity repulsion field for close-quarters clearance
     if (dist < guard && dist > 0.05) {
-      const push = ((guard - dist) / guard) * 5.2;
+      const push = ((guard - dist) / guard) * 5.6;
       avoidVx += (-relX / dist) * push;
       avoidVz += (-relZ / dist) * push;
     }
   }
 
-  // 3. Forward shallow bank & shoreline probe (checks 6m & 11m ahead)
-  if (inRiver) {
-    for (const probeDist of [6, 11]) {
-      const px = usv.x + fwdX * probeDist;
-      const pz = usv.z + fwdZ * probeDist;
-      const pWater = sampleWaterField(px, pz, config, scenario, timeS, floodWaterRiseM);
-      if (pWater.depthM < 0.45) {
-        // Approaching shallow bank or dry terrain ahead! Steer proactively toward river center
-        const toCenterZ = riverCz - usv.z;
-        const bankDeflect = Math.sign(toCenterZ) * 4.2 * (probeDist === 6 ? 1.0 : 0.6);
-        avoidVz += bankDeflect;
-        speedScale = Math.min(speedScale, 0.72);
-        break;
-      }
+  // 3. 3-Ray Fan Sonar (-28°, 0°, +28°) probing riverbanks, headlands & offshore islands
+  const sonarNear = Math.max(6, Math.min(14, usv.speedMps * 1.4));
+  const sonarFar = Math.max(12, Math.min(28, usv.speedMps * 2.7));
+  const fanAngles = [-0.49, 0, 0.49]; // radians (~ -28°, 0°, +28°)
+  const rayBlocked = [false, false, false];
+  const rayDepthScore = [0, 0, 0];
+
+  for (let r = 0; r < fanAngles.length; r++) {
+    const rayAng = usv.headingRad + fanAngles[r];
+    const rx = Math.cos(rayAng);
+    const rz = Math.sin(rayAng);
+    const wNear = sampleWaterField(
+      usv.x + rx * sonarNear,
+      usv.z + rz * sonarNear,
+      config,
+      scenario,
+      timeS,
+      floodWaterRiseM
+    );
+    const wFar = sampleWaterField(
+      usv.x + rx * sonarFar,
+      usv.z + rz * sonarFar,
+      config,
+      scenario,
+      timeS,
+      floodWaterRiseM
+    );
+    rayDepthScore[r] = Math.min(6, wNear.depthM) * 0.65 + Math.min(6, wFar.depthM) * 0.35;
+    if (wNear.depthM < 0.48 || wFar.depthM < 0.45) {
+      rayBlocked[r] = true;
+    }
+  }
+
+  if (rayBlocked[0] || rayBlocked[1] || rayBlocked[2]) {
+    let steerSign = 0;
+    if (rayBlocked[1]) {
+      if (rayDepthScore[2] > rayDepthScore[0] + 0.1) steerSign = 1;
+      else if (rayDepthScore[0] > rayDepthScore[2] + 0.1) steerSign = -1;
+      else if (inRiver) steerSign = (riverCz - usv.z) * rightZ >= 0 ? 1 : -1;
+      else steerSign = 1;
+      speedScale = Math.min(speedScale, 0.66);
+    } else if (rayBlocked[0] && !rayBlocked[2]) {
+      steerSign = 1;
+      speedScale = Math.min(speedScale, 0.84);
+    } else if (rayBlocked[2] && !rayBlocked[0]) {
+      steerSign = -1;
+      speedScale = Math.min(speedScale, 0.84);
+    }
+
+    if (steerSign !== 0) {
+      const deflectMag = rayBlocked[1] ? 4.8 : 3.2;
+      avoidVx += rightX * steerSign * deflectMag;
+      avoidVz += rightZ * steerSign * deflectMag;
     }
   }
 

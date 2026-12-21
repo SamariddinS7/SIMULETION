@@ -12,6 +12,7 @@ import {
   sampleMacroTerrainMeshY,
 } from '@/lib/sim/hydrology';
 import { ScenarioDefinition } from '@/lib/sim/types';
+import { isInsideUrbanOrCoastalInfrastructure } from '@/lib/sim/worldInfrastructure';
 
 THREE.Cache.enabled = true;
 
@@ -452,6 +453,7 @@ function buildMapWidePlacementCells(scenario: ScenarioDefinition): {
   ): boolean => {
     if (!isClearOfSarStructures(x, z, scenario)) return false;
     if (isInsideDamClearance(x, z, scenario)) return false;
+    if (isInsideUrbanOrCoastalInfrastructure(x, z, scenario)) return false;
 
     const cz = macroRiverCenterZ(x, scenario.id);
     const hw = macroRiverHalfWidth(x, scenario);
@@ -765,8 +767,127 @@ export function createPolyhavenNatureSystem(
   let lastKnownCam: THREE.Camera | null = null;
   let forceRestream = false;
 
-  const loader = new GLTFLoader();
+  const abortController = new AbortController();
+  const pendingTimers = new Set<number>();
   let disposed = false;
+
+  const schedule = (fn: () => void, ms: number) => {
+    const id = window.setTimeout(() => {
+      pendingTimers.delete(id);
+      if (!disposed) fn();
+    }, ms);
+    pendingTimers.add(id);
+    return id;
+  };
+
+  async function decodeImageBlobToTexture(blob: Blob): Promise<THREE.Texture> {
+    if (typeof createImageBitmap === 'function') {
+      try {
+        const bitmap = await createImageBitmap(blob, {
+          premultiplyAlpha: 'none',
+          colorSpaceConversion: 'none',
+        });
+        const tex = new THREE.Texture(bitmap);
+        tex.needsUpdate = true;
+        return tex;
+      } catch {
+        // Fall through to HTMLImageElement for JPEGs rejected by createImageBitmap options/EXIF
+      }
+    }
+
+    const objectUrl = URL.createObjectURL(blob);
+    try {
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new Image();
+        el.decoding = 'async';
+        el.crossOrigin = 'anonymous';
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error('HTMLImageElement failed to decode texture blob'));
+        el.src = objectUrl;
+      });
+      const tex = new THREE.Texture(img);
+      tex.needsUpdate = true;
+      return tex;
+    } finally {
+      URL.revokeObjectURL(objectUrl);
+    }
+  }
+
+  class ResilientTextureLoader extends THREE.Loader<THREE.Texture> {
+    override load(
+      url: string,
+      onLoad: (data: THREE.Texture) => void,
+      _onProgress?: (event: ProgressEvent) => void,
+      onError?: (err: unknown) => void
+    ): void {
+      const resolvedUrl = url;
+      this.manager.itemStart(resolvedUrl);
+
+      (async () => {
+        let lastErr: unknown;
+        const maxAttempts = 3;
+        for (let attempt = 0; attempt < maxAttempts; attempt++) {
+          if (disposed || abortController.signal.aborted) {
+            this.manager.itemEnd(resolvedUrl);
+            return;
+          }
+          try {
+            const res = await fetch(resolvedUrl, {
+              signal: abortController.signal,
+              credentials: 'same-origin',
+              cache: 'default',
+            });
+            if (!res.ok) {
+              throw new Error(`HTTP ${res.status} for ${resolvedUrl}`);
+            }
+            const ct = res.headers.get('content-type') || '';
+            if (ct && !ct.startsWith('image/') && ct !== 'application/octet-stream') {
+              throw new Error(`Unexpected content-type "${ct}" for ${resolvedUrl}`);
+            }
+            const blob = await res.blob();
+            if (blob.size === 0) {
+              throw new Error(`Empty image blob for ${resolvedUrl}`);
+            }
+            if (disposed || abortController.signal.aborted) {
+              this.manager.itemEnd(resolvedUrl);
+              return;
+            }
+            const tex = await decodeImageBlobToTexture(blob);
+            if (disposed || abortController.signal.aborted) {
+              tex.dispose();
+              this.manager.itemEnd(resolvedUrl);
+              return;
+            }
+            onLoad(tex);
+            this.manager.itemEnd(resolvedUrl);
+            return;
+          } catch (err) {
+            if ((err as { name?: string })?.name === 'AbortError' || disposed) {
+              this.manager.itemEnd(resolvedUrl);
+              return;
+            }
+            lastErr = err;
+            if (attempt < maxAttempts - 1) {
+              await new Promise<void>((resolve) => {
+                const t = window.setTimeout(() => {
+                  pendingTimers.delete(t);
+                  resolve();
+                }, 320 * (attempt + 1) * (attempt + 1));
+                pendingTimers.add(t);
+              });
+            }
+          }
+        }
+        this.manager.itemError(resolvedUrl);
+        this.manager.itemEnd(resolvedUrl);
+        onError?.(lastErr);
+      })();
+    }
+  }
+
+  const loadingManager = new THREE.LoadingManager();
+  loadingManager.addHandler(/\.(jpe?g|png|webp)$/i, new ResilientTextureLoader(loadingManager));
+  const loader = new GLTFLoader(loadingManager);
 
   function streamVisibleCells(cam: THREE.Camera) {
     cam.updateMatrixWorld();
@@ -841,11 +962,10 @@ export function createPolyhavenNatureSystem(
 
   const queue = [...POLYHAVEN_ASSETS].sort((a, b) => a.priority - b.priority);
   let cursor = 0;
-  const MAX_CONCURRENT = 5;
+  const MAX_CONCURRENT = isSoftwareGl ? 1 : 2;
 
-  function loadNext() {
-    if (disposed || cursor >= queue.length) return;
-    const spec = queue[cursor++];
+  function loadAssetWithRetry(spec: PolyhavenAssetSpec, attempt = 0) {
+    if (disposed || abortController.signal.aborted) return;
     const url = `/models/polyhaven/${spec.id}/${spec.id}.gltf`;
 
     loader.load(
@@ -917,17 +1037,29 @@ export function createPolyhavenNatureSystem(
       },
       undefined,
       (err) => {
-        if (!disposed) {
-          console.warn(`[PolyhavenNature] Failed to load ${spec.id}:`, err);
+        if (disposed || abortController.signal.aborted) return;
+        if (attempt < 1) {
+          schedule(() => loadAssetWithRetry(spec, attempt + 1), 600);
+          return;
         }
+        console.warn(`[PolyhavenNature] Failed to load ${spec.id}:`, err);
         loadNext();
       }
     );
   }
 
-  for (let i = 0; i < MAX_CONCURRENT; i++) {
-    loadNext();
+  function loadNext() {
+    if (disposed || abortController.signal.aborted || cursor >= queue.length) return;
+    const spec = queue[cursor++];
+    loadAssetWithRetry(spec, 0);
   }
+
+  // Brief startup defer lets React StrictMode's instant unmount cancel throwaway requests
+  schedule(() => {
+    for (let i = 0; i < MAX_CONCURRENT; i++) {
+      loadNext();
+    }
+  }, isSoftwareGl ? 180 : 60);
 
   return {
     group,
@@ -958,6 +1090,9 @@ export function createPolyhavenNatureSystem(
     getTotalPlacementCount: () => totalCount,
     dispose: () => {
       disposed = true;
+      abortController.abort();
+      pendingTimers.forEach((id) => window.clearTimeout(id));
+      pendingTimers.clear();
       for (const runtime of loadedAssets.values()) {
         for (const partPools of runtime.pools) {
           for (const inst of partPools) {

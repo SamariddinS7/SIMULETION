@@ -68,13 +68,14 @@ const DAM_WATER_FRAGMENT_SHADER = `
     vec3 shallowTeal = vec3(0.036, 0.152, 0.198);
     vec3 col = mix(deepTeal, shallowTeal, clamp(n1 * 0.6 + vUv.y * 0.4, 0.0, 1.0));
 
-    float streak = smoothstep(0.35, 0.86, n1 * 0.55 + n2 * 0.45);
+    float viewDist = length(cameraPosition - vWorldPos);
+    float foamDetailFade = 1.0 - smoothstep(450.0, 1800.0, viewDist);
+    float streak = smoothstep(0.35, 0.86, n1 * 0.55 + mix(0.5, n2, foamDetailFade) * 0.45);
     float crestWhite = smoothstep(0.08, 0.92, vUv.y) * (0.45 + 0.55 * streak);
-    float plungeFoam = smoothstep(0.55, 1.0, vUv.y) * (0.64 + 0.36 * n2);
+    float plungeFoam = smoothstep(0.55, 1.0, vUv.y) * (0.64 + 0.36 * mix(0.5, n2, foamDetailFade));
     float foam = clamp(crestWhite * (0.50 + 0.50 * isOvertop) + plungeFoam * 0.85, 0.0, 0.95);
     col = mix(col, vec3(0.84, 0.91, 0.96), foam);
 
-    float viewDist = length(cameraPosition - vWorldPos);
     float fogFactor = 1.0 - exp(-fogDensity * fogDensity * viewDist * viewDist);
     col = mix(col, fogColor, clamp(fogFactor, 0.0, 1.0));
 
@@ -948,6 +949,9 @@ export function buildGlacialLakeDamSystem(
     dispose: () => {
       geometries.forEach((g) => g.dispose());
       materials.forEach((m) => m.dispose());
+      concreteTex.map.dispose();
+      concreteTex.roughnessMap.dispose();
+      concreteTex.bumpMap.dispose();
     },
   };
 }

@@ -1,12 +1,23 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  addObstacleAt,
+  addSurvivorToQueueAt,
+  applyWeatherPreset,
+  clearUserObstacles,
+  computeSurvivorTriageScore,
   createInitialSimulation,
+  placeSurvivorAt,
+  promoteQueuedSurvivor,
+  removeObstacleById,
+  spawnDemoRescueWave,
   stepSimulation,
   computeMissionMetrics,
   triggerLandslide,
+  undoLastUserObstacle,
   updateLiveHydrologyConfig,
 } from './engine';
+import { formatMissionCsv } from './exportMetrics';
 import {
   DAM_TAILWATER_SURFACE_Y,
   damArchOffsetAt,
@@ -58,6 +69,11 @@ import {
   WOODY_STRIDE,
 } from './vegetation';
 import { buildFluvialBoulderGeometry } from '../three/natureSystem';
+import {
+  generateWorldInfrastructure,
+  isInsideUrbanOrCoastalInfrastructure,
+} from './worldInfrastructure';
+import { createInitialWorldLife, stepWorldLife } from './worldLife';
 
 test('Cosine similarity ranks identical vectors as 1 and orthogonal as 0', () => {
   assert.ok(Math.abs(cosineSimilarity([1, 2, 3], [1, 2, 3]) - 1) < 1e-6);
@@ -828,5 +844,266 @@ test('USV obstacle avoidance steers smoothly around obstacles with positive safe
   );
 });
 
+test('Foothill town sits on dry flat plain on both riverbanks >= 315m from river centerline', () => {
+  const scenario = SCENARIOS.river_flood;
+  const plan = generateWorldInfrastructure(scenario);
 
+  const northBuildings = plan.buildings.filter((b) => b.district === 'north_town');
+  const southBuildings = plan.buildings.filter((b) => b.district === 'south_town');
+  assert.ok(northBuildings.length >= 12, 'North foothill town must have >= 12 buildings');
+  assert.ok(southBuildings.length >= 12, 'South foothill town must have >= 12 buildings');
+
+  for (const b of plan.buildings) {
+    const cz = macroRiverCenterZ(b.x, scenario.id);
+    const halfW = macroRiverHalfWidth(b.x, scenario);
+    const distFromCenter = Math.abs(b.z - cz);
+    const distFromBank = distFromCenter - halfW;
+    assert.ok(
+      distFromCenter >= 315 && distFromBank >= 250,
+      `Building ${b.id} too close to river: centerDist=${distFromCenter.toFixed(1)}m, bankDist=${distFromBank.toFixed(1)}m`
+    );
+    const water = sampleHydrologyWaterAt(b.x, b.z, scenario);
+    assert.equal(water.kind, null, `Building ${b.id} must sit on dry ground`);
+  }
+
+  assert.ok(plan.parks.length >= 2, 'Both North and South town districts must have parks');
+  assert.ok(
+    plan.roads.some((r) => r.isBridge && r.kind === 'valley_bridge'),
+    'Valley road bridge must connect North and South town districts'
+  );
+});
+
+test('Coastal tourist resort covers north beach, south beach, and offshore island beaches', () => {
+  const scenario = SCENARIOS.river_flood;
+  const plan = generateWorldInfrastructure(scenario);
+
+  const zones = new Set(plan.coastalFacilities.map((f) => f.zone));
+  assert.ok(zones.has('north_beach'), 'Coastal resort must populate north beach');
+  assert.ok(zones.has('south_beach'), 'Coastal resort must populate south beach');
+  assert.ok(zones.has('island_main'), 'Coastal resort must populate Markaziy Orol beach');
+  assert.ok(zones.has('island_north'), 'Coastal resort must populate Shimoliy Orol beach');
+
+  const kinds = new Set(plan.coastalFacilities.map((f) => f.kind));
+  for (const required of ['boardwalk_deck', 'beach_cafe', 'beach_shop', 'lifeguard_tower', 'umbrella_set', 'tourist_pier'] as const) {
+    assert.ok(kinds.has(required), `Missing required coastal resort facility kind: ${required}`);
+  }
+});
+
+test('WorldLife spawns 70 reactive NPCs (50 pedestrians + 20 vehicles) with safe headway and flood evacuation', () => {
+  const config = createDefaultConfig('river_flood');
+  const scenario = SCENARIOS.river_flood;
+  let life = createInitialWorldLife(scenario);
+
+  assert.equal(life.pedestrians.length, 50, 'Must spawn 50 pedestrians (tourists + residents)');
+  assert.equal(life.vehicles.length, 20, 'Must spawn 20 road vehicles');
+  assert.equal(life.totalNpcCount, 70, 'Total NPC count must equal 70');
+
+  const startV0 = { x: life.vehicles[0].x, z: life.vehicles[0].z };
+  for (let i = 0; i < 20; i++) {
+    life = stepWorldLife(life, scenario, config, i * 0.25, 0.25, 0, false, 'normal');
+  }
+  const movedDist = Math.hypot(life.vehicles[0].x - startV0.x, life.vehicles[0].z - startV0.z);
+  assert.ok(movedDist > 10, `Traffic vehicles must drive smoothly along road loops (moved ${movedDist.toFixed(1)}m)`);
+  assert.equal(life.evacuationActive, false, 'Evacuation should be inactive in normal flow');
+
+  const touristBefore = life.pedestrians.find((p) => p.zone === 'north_beach')!;
+  const startTouristX = touristBefore.x;
+  for (let i = 0; i < 30; i++) {
+    life = stepWorldLife(life, scenario, config, 10 + i * 0.25, 0.25, 2.2, false, 'tsunami');
+  }
+  assert.equal(life.evacuationActive, true, 'Evacuation must activate during flood wave');
+  const touristAfter = life.pedestrians.find((p) => p.id === touristBefore.id)!;
+  assert.equal(touristAfter.evacuating, true, 'Beach tourist must enter evacuation state');
+  assert.ok(
+    touristAfter.x < startTouristX - 2,
+    `Mainland beach tourist must run West uphill away from rising coast (${startTouristX.toFixed(1)} -> ${touristAfter.x.toFixed(1)})`
+  );
+  assert.ok(
+    life.vehicles.every((v) => v.hazardLights),
+    'All vehicles must switch on hazard lights during flood evacuation'
+  );
+});
+
+test('Vegetation generator excludes trees from town streets, buildings, and coastal resort boardwalks', () => {
+  const scenario = SCENARIOS.river_flood;
+  const heroTrees = generateHeroWorldTrees(scenario);
+  const vegPlan = generateBasinVegetationPlan(scenario);
+
+  for (const t of heroTrees) {
+    assert.equal(
+      isInsideUrbanOrCoastalInfrastructure(t.x, t.z, scenario),
+      false,
+      `Hero tree (${t.x.toFixed(1)}, ${t.z.toFixed(1)}) spawned inside town or coastal resort`
+    );
+  }
+  for (const chunk of vegPlan.chunks) {
+    for (let i = 0; i < chunk.woodyCount; i++) {
+      const base = i * WOODY_STRIDE;
+      const wx = chunk.woodyData[base];
+      const wz = chunk.woodyData[base + 2];
+      assert.equal(
+        isInsideUrbanOrCoastalInfrastructure(wx, wz, scenario),
+        false,
+        `Woody tree/shrub (${wx.toFixed(1)}, ${wz.toFixed(1)}) spawned inside town or coastal resort`
+      );
+    }
+  }
+});
+
+test('Flood-bore current boost accelerates downstream flow and high-speed USV 3-ray sonar clears coastal islands safely', () => {
+  const sc = SCENARIOS.coastal_island_surge;
+  const cfg = createDefaultConfig('coastal_island_surge', 77);
+
+  // 1. Downstream river and estuary plume velocities increase during active flood rise
+  const baseRiver = sampleWaterField(120, macroRiverCenterZ(120, sc.id), cfg, sc, 1.0, 0);
+  const floodRiver = sampleWaterField(120, macroRiverCenterZ(120, sc.id), cfg, sc, 1.0, 2.5);
+  assert.ok(
+    floodRiver.speedMps > baseRiver.speedMps * 1.2,
+    `Expected flood velocity boost in river (${baseRiver.speedMps.toFixed(2)} -> ${floodRiver.speedMps.toFixed(2)})`
+  );
+
+  // 2. High-speed USV heading toward an offshore island stays in navigable water with zero collisions
+  const islands = getCoastalIslands(sc.id);
+  assert.ok(islands.length > 0, 'Coastal scenario must define islands');
+  const isl = islands[0];
+  let sim = createInitialSimulation(cfg);
+  sim = {
+    ...sim,
+    usv: {
+      ...sim.usv,
+      x: isl.x - isl.rx - 32,
+      z: isl.z,
+      headingRad: 0,
+      speedMps: 9.5,
+      mode: 'transit',
+    },
+  };
+  const farReport = {
+    schema_version: '1.0.0' as const,
+    message_id: 'MSG-ISL-1',
+    timestamp_s: 1,
+    valid_until_s: 60,
+    stale: false,
+    target_id: 'HUM-01',
+    local_xy: { x: isl.x + isl.rx + 60, z: isl.z },
+    geo_lat_lng: { lat: sc.originGeo.lat, lng: sc.originGeo.lng },
+    crs: 'WGS84',
+    uncertainty_radius_m: 1.5,
+    confidence: 0.95,
+    behaviour_label: 'high_priority_review' as const,
+    source_asset_id: 'DRN-01',
+    observation_ref: 'OBS-ISL-1',
+    range_available: true,
+  };
+  for (let i = 0; i < 80; i++) {
+    const res = stepUsv(sim.usv, farReport, cfg, sc, 0.2, 2 + i * 0.2, true, 0, 0.8);
+    sim = { ...sim, usv: res.usv };
+    const water = sampleWaterField(sim.usv.x, sim.usv.z, cfg, sc, 2 + i * 0.2, 0.8);
+    assert.ok(water.depthM > 0.25, `USV grounded near island at (${sim.usv.x.toFixed(1)}, ${sim.usv.z.toFixed(1)})`);
+    assert.equal(sim.usv.collisionCount, 0, 'USV must avoid obstacles cleanly around island');
+  }
+});
+
+test('Weather presets, interactive obstacle/survivor drop tools, and CSV export work cleanly', () => {
+  const cfg = createDefaultConfig('river_flood', 77);
+  let sim = createInitialSimulation(cfg);
+
+  // 1. Weather preset updates wind, turbidity, and glare
+  const stormy = applyWeatherPreset(sim, 'storm');
+  assert.ok(stormy.config.windSpeedMps > sim.config.windSpeedMps);
+  assert.ok(stormy.config.waterTurbidity > sim.config.waterTurbidity);
+  const cleared = applyWeatherPreset(stormy, 'clear');
+  assert.ok(cleared.config.windSpeedMps < stormy.config.windSpeedMps);
+
+  // 2. Drop obstacle in open river succeeds, persists across live obstacle count change, rejects dry land
+  const dryDrop = addObstacleAt(sim, 0, 1200, 'rock');
+  assert.equal(dryDrop.added, false);
+  const waterDrop = addObstacleAt(sim, 22, 2, 'debris');
+  assert.equal(waterDrop.added, true);
+  assert.ok(waterDrop.state.scenario.obstacles.some((o) => o.id.startsWith('obs-user-')));
+  const adjusted = updateLiveHydrologyConfig(waterDrop.state, { obstacleCount: 2 });
+  assert.ok(
+    adjusted.scenario.obstacles.some((o) => o.id.startsWith('obs-user-')),
+    'User-dropped obstacles must persist across live obstacle count changes'
+  );
+
+  // 3. Relocate survivor in water resets rescue_complete back to aerial_search
+  sim = { ...waterDrop.state, phase: 'rescue_complete' };
+  const relocated = placeSurvivorAt(sim, 48, -3);
+  assert.equal(relocated.placed, true);
+  assert.equal(relocated.state.phase, 'aerial_search');
+  assert.equal(Math.round(relocated.state.human.x), 48);
+
+  // 4. CSV export includes summary header & weather preset
+  const csv = formatMissionCsv(relocated.state, 'storm', 142.5);
+  assert.ok(csv.includes('key,value'));
+  assert.ok(csv.includes('weather_preset,storm'));
+  assert.ok(csv.includes('dam_outflow_m3s,142.5'));
+  assert.ok(csv.includes('time_s,phase,usv_x,usv_z'));
+});
+
+test('Multi-survivor triage queue, promotion, and hazard undo/clear/remove controls work cleanly', () => {
+  const cfg = createDefaultConfig('river_flood', 99);
+  let sim = createInitialSimulation(cfg);
+
+  // 1. Add user hazards (rock + debris), undo last, remove by id, clear all
+  const drop1 = addObstacleAt(sim, 22, 1.5, 'debris');
+  assert.equal(drop1.added, true);
+  const drop2 = addObstacleAt(drop1.state, 36, -2, 'rock');
+  assert.equal(drop2.added, true);
+  const userCountAfterDrops = drop2.state.scenario.obstacles.filter((o) => o.id.startsWith('obs-user-')).length;
+  assert.equal(userCountAfterDrops, 2);
+
+  const undone = undoLastUserObstacle(drop2.state);
+  assert.equal(undone.removed, true);
+  assert.equal(
+    undone.state.scenario.obstacles.filter((o) => o.id.startsWith('obs-user-')).length,
+    1
+  );
+
+  const drop3 = addObstacleAt(undone.state, 44, 1.0, 'rock');
+  assert.equal(drop3.added, true);
+  const firstUserId = drop3.state.scenario.obstacles.find((o) => o.id.startsWith('obs-user-'))!.id;
+  const removedOne = removeObstacleById(drop3.state, firstUserId);
+  assert.ok(!removedOne.scenario.obstacles.some((o) => o.id === firstUserId));
+
+  const cleared = clearUserObstacles(removedOne);
+  assert.equal(cleared.removedCount, 1);
+  assert.equal(
+    cleared.state.scenario.obstacles.filter((o) => o.id.startsWith('obs-user-')).length,
+    0
+  );
+
+  // 2. Multi-survivor rescue queue sorts by triage urgency & promotes cleanly
+  sim = spawnDemoRescueWave(cleared.state);
+  assert.equal(sim.rescueQueue.length, 3);
+  for (let i = 0; i < sim.rescueQueue.length - 1; i++) {
+    assert.ok(
+      computeSurvivorTriageScore(sim.rescueQueue[i]) >=
+        computeSurvivorTriageScore(sim.rescueQueue[i + 1]),
+      'Rescue queue must stay sorted by triage urgency score descending'
+    );
+  }
+
+  const lowestId = sim.rescueQueue[sim.rescueQueue.length - 1].id;
+  const promoted = promoteQueuedSurvivor(sim, lowestId);
+  assert.equal(promoted.human.id, lowestId);
+  assert.equal(promoted.rescueQueue.length, 3);
+
+  // 3. Adding survivor when primary is active appends to queue
+  const addedExtra = addSurvivorToQueueAt(promoted, 60, 0, 'SAR-99');
+  assert.equal(addedExtra.added, true);
+  assert.equal(addedExtra.assignedPrimary, false);
+  assert.equal(addedExtra.state.rescueQueue.length, 4);
+
+  // 4. Detectors respect bilingual UI language
+  const uzDet = evaluateDroneDetectors(addedExtra.state, null, 'uz');
+  const enDet = evaluateDroneDetectors(addedExtra.state, null, 'en');
+  assert.equal(uzDet[0].label, 'Aloqa kanali');
+  assert.equal(enDet[0].label, 'Comms Link');
+  const uzUsv = evaluateUsvDetectors(addedExtra.state, null, 'uz');
+  const enUsv = evaluateUsvDetectors(addedExtra.state, null, 'en');
+  assert.equal(uzUsv[0].label, 'Aloqa va ma’lumot');
+  assert.equal(enUsv[0].label, 'Comms & Target Feed');
+});
 

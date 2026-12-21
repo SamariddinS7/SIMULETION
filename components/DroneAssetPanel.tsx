@@ -9,7 +9,8 @@ import SituationDetectorList, {
 } from '@/components/SituationDetectorList';
 import { evaluateDroneDetectors, overallDetectorTone } from '@/lib/sim/detectors';
 import { localToGeo } from '@/lib/sim/hydrology';
-import { ReplayFrame, SimulationState } from '@/lib/sim/types';
+import { UI_STRINGS } from '@/lib/i18n/ui';
+import { ReplayFrame, SimulationState, UiLanguage } from '@/lib/sim/types';
 
 interface DroneAssetPanelProps {
   open: boolean;
@@ -20,14 +21,8 @@ interface DroneAssetPanelProps {
   onFocusTarget3D: () => void;
   camCanvasRef: React.MutableRefObject<HTMLCanvasElement | null>;
   camThermalRef: React.MutableRefObject<boolean>;
+  uiLang?: UiLanguage;
 }
-
-const DRONE_MODE_UZ: Record<string, string> = {
-  standby: 'Kutish',
-  search_pattern: 'Qidiruv',
-  track_orbit: 'Nishon orbitasi',
-  rth_hold: 'Bazaga qaytish',
-};
 
 export default function DroneAssetPanel({
   open,
@@ -38,8 +33,11 @@ export default function DroneAssetPanel({
   onFocusTarget3D,
   camCanvasRef,
   camThermalRef,
+  uiLang = 'uz',
 }: DroneAssetPanelProps) {
   const [thermal, setThermal] = useState(false);
+  const t = UI_STRINGS[uiLang];
+  const isUz = uiLang === 'uz';
 
   useEffect(() => {
     camThermalRef.current = thermal;
@@ -76,7 +74,7 @@ export default function DroneAssetPanel({
   const groundSpeed = Math.hypot(sim.drone.velocity.x, sim.drone.velocity.z);
   const geo = localToGeo({ x: pos.x, z: pos.z }, sim.scenario.originGeo);
   const headingDeg = (((heading * 180) / Math.PI) % 360 + 360) % 360;
-  const detectors = evaluateDroneDetectors(sim, replayFrame);
+  const detectors = evaluateDroneDetectors(sim, replayFrame, uiLang);
   const overall = overallDetectorTone(detectors);
   const overallSt = toneStyles(overall);
 
@@ -85,7 +83,7 @@ export default function DroneAssetPanel({
 
   return (
     <aside
-      aria-label="Dron bort nazorat sektori"
+      aria-label={t.dronePanelAria}
       className="fixed top-14 left-0 bottom-0 z-30 w-full md:w-[340px] bg-[#0B0E17] border-r border-slate-800 flex flex-col overflow-hidden"
     >
       {/* Header with 3D Focus and Close */}
@@ -94,11 +92,11 @@ export default function DroneAssetPanel({
           <div className="flex items-center gap-1.5">
             <DetectorToneIcon tone={overall} />
             <h2 className="text-sm font-semibold text-slate-100 truncate">
-              Dron · {sim.drone.id}
+              {t.dronePanel} · {sim.drone.id}
             </h2>
           </div>
           <p className={`text-[11px] font-mono ${overallSt.badgeText}`}>
-            Holat: {toneLabel(overall)} · {DRONE_MODE_UZ[mode] ?? mode}
+            {toneLabel(overall)} · {t.droneModeLabels[mode] ?? mode}
           </p>
         </div>
 
@@ -106,16 +104,16 @@ export default function DroneAssetPanel({
           <button
             type="button"
             onClick={onFocus3D}
-            aria-label="Dronni 3D sahnada fokuslash"
+            aria-label={t.dronePanelAria}
             className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-medium rounded-md border border-cyan-500/40 bg-cyan-950/30 text-cyan-200 hover:bg-cyan-900/40 transition-colors"
           >
             <Crosshair className="w-3.5 h-3.5" />
-            <span>3D Fokus</span>
+            <span>{uiLang === 'uz' ? '3D Fokus' : 'Focus 3D'}</span>
           </button>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Dron sektorini yopish"
+            aria-label="Close"
             className="p-1.5 rounded-lg text-slate-400 hover:text-slate-100 hover:bg-slate-800 transition-colors"
           >
             <X className="w-4 h-4" />
@@ -130,7 +128,7 @@ export default function DroneAssetPanel({
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 text-xs font-medium text-slate-200">
               <Camera className="w-3.5 h-3.5 text-cyan-400" />
-              <span>Gimbal 3D Kamerasi</span>
+              <span>{uiLang === 'uz' ? 'Gimbal 3D Kamerasi' : 'Gimbal 3D Feed'}</span>
             </div>
             <div className="flex items-center gap-1 bg-[#07090E] p-0.5 rounded-md border border-slate-800">
               <button
@@ -142,7 +140,7 @@ export default function DroneAssetPanel({
                     : 'text-slate-400 hover:text-slate-200'
                 }`}
               >
-                Optik
+                {isUz ? 'Optik' : 'Optical'}
               </button>
               <button
                 type="button"
@@ -153,7 +151,7 @@ export default function DroneAssetPanel({
                     : 'text-slate-400 hover:text-slate-200'
                 }`}
               >
-                Termal
+                {isUz ? 'Termal' : 'Thermal'}
               </button>
             </div>
           </div>
@@ -161,24 +159,24 @@ export default function DroneAssetPanel({
           <button
             type="button"
             onClick={onFocus3D}
-            title="Asosiy 3D kamerani Dronga yo'naltirish"
+            title={isUz ? "Asosiy 3D kamerani Dronga yo'naltirish" : 'Focus main 3D camera on Drone'}
             className="relative w-full aspect-video rounded-lg overflow-hidden border border-slate-800 bg-[#07090E] block text-left group"
           >
             <canvas
               ref={handleCanvasRef}
               width={288}
               height={162}
-              aria-label="Dron gimbal jonli 3D kamera tasviri"
+              aria-label={isUz ? 'Dron gimbal jonli 3D kamera tasviri' : 'Drone gimbal live 3D camera feed'}
               className="w-full h-full block"
             />
             <div className="px-2.5 py-1 bg-[#07090E]/90 border-t border-slate-800/80 flex items-center justify-between text-[10px] font-mono tabular-nums text-slate-300">
-              <span>{thermal ? 'FLIR 640×512 TERMAL' : 'OPTIK 4K 16:9'} · 24mm (FOV {sim.drone.fovDeg}°)</span>
+              <span>{thermal ? (isUz ? 'FLIR 640×512 TERMAL' : 'FLIR 640×512 THERMAL') : (isUz ? 'OPTIK 4K 16:9' : 'OPTICAL 4K 16:9')} · 24mm (FOV {sim.drone.fovDeg}°)</span>
               <span>
                 P {(gimbalPitch * (180 / Math.PI)).toFixed(0)}° / Y {(gimbalYaw * (180 / Math.PI)).toFixed(0)}°
               </span>
             </div>
             <div className="px-2.5 py-0.5 bg-[#05070A] border-t border-slate-900 text-[9px] font-mono text-cyan-400/90 flex items-center justify-between">
-              <span>Optik Trapetsiya Proyeksiyasi</span>
+              <span>{isUz ? 'Optik Trapetsiya Proyeksiyasi' : 'Optical Frustum Projection'}</span>
               <span>HFOV 84.5° · 16:9 Sensor</span>
             </div>
           </button>
@@ -189,7 +187,7 @@ export default function DroneAssetPanel({
           <div className="flex items-center justify-between text-xs">
             <span className="inline-flex items-center gap-1.5 font-medium text-slate-200">
               <BatteryCharging className="w-3.5 h-3.5 text-cyan-400" />
-              <span>Quvvat va Energiya</span>
+              <span>{isUz ? 'Quvvat va Energiya' : 'Power & Energy'}</span>
             </span>
             <span className="font-mono tabular-nums text-slate-100 font-semibold">
               {battery.toFixed(1)}% · {powerW} W
@@ -202,8 +200,10 @@ export default function DroneAssetPanel({
             />
           </div>
           <div className="flex items-center justify-between text-[11px] font-mono tabular-nums text-slate-400">
-            <span>Aloqa: {commsOk ? 'Faol (Nominal)' : 'Uzilgan'}</span>
-            <span>Marshrut nuqtasi: WP-{sim.drone.waypointIndex + 1}</span>
+            <span>
+              {isUz ? 'Aloqa' : 'Link'}: {commsOk ? (isUz ? 'Faol' : 'Nominal') : (isUz ? 'Uzilgan' : 'Lost')}
+            </span>
+            <span>{isUz ? 'Nuqta' : 'Waypoint'}: WP-{sim.drone.waypointIndex + 1}</span>
           </div>
         </section>
 
@@ -211,28 +211,30 @@ export default function DroneAssetPanel({
         <section className="space-y-2">
           <div className="flex items-center gap-1.5 text-xs font-medium text-slate-200">
             <Compass className="w-3.5 h-3.5 text-cyan-400" />
-            <span>Joylashuv va Parvoz Parametrlari</span>
+            <span>{isUz ? 'Joylashuv va Parvoz Parametrlari' : 'Position & Flight Dynamics'}</span>
           </div>
           <div className="grid grid-cols-2 gap-2">
-            <ParamBox label="WGS-84 Kenglik" value={`${geo.lat.toFixed(5)}°`} />
-            <ParamBox label="WGS-84 Uzunlik" value={`${geo.lng.toFixed(5)}°`} />
+            <ParamBox label={isUz ? 'WGS-84 Kenglik' : 'WGS-84 Latitude'} value={`${geo.lat.toFixed(5)}°`} />
+            <ParamBox label={isUz ? 'WGS-84 Uzunlik' : 'WGS-84 Longitude'} value={`${geo.lng.toFixed(5)}°`} />
             <ParamBox
               label="ENU (X / Z)"
               value={`${pos.x.toFixed(1)} / ${pos.z.toFixed(1)} m`}
             />
-            <ParamBox label="Balandlik (AGL)" value={`${pos.y.toFixed(1)} m`} />
-            <ParamBox label="Tezlik" value={`${groundSpeed.toFixed(1)} m/s`} />
-            <ParamBox label="Yo‘nalish" value={`${headingDeg.toFixed(0)}°`} />
+            <ParamBox label={isUz ? 'Balandlik (AGL)' : 'Altitude (AGL)'} value={`${pos.y.toFixed(1)} m`} />
+            <ParamBox label={isUz ? 'Tezlik' : 'Ground Speed'} value={`${groundSpeed.toFixed(1)} m/s`} />
+            <ParamBox label={isUz ? 'Yo‘nalish' : 'Heading'} value={`${headingDeg.toFixed(0)}°`} />
             <ParamBox
               label="Roll / Pitch"
               value={`${(sim.drone.rollRad * 57.3).toFixed(1)}° / ${(sim.drone.pitchRad * 57.3).toFixed(1)}°`}
             />
             <ParamBox
-              label="Nishon ishonchi"
+              label={isUz ? 'Nishon ishonchi' : 'Target Confidence'}
               value={
                 sim.perception.trackId
                   ? `${Math.round((replayFrame ? replayFrame.confidence : sim.perception.confidence) * 100)}%`
-                  : 'Qidiruvda'
+                  : isUz
+                    ? 'Qidiruvda'
+                    : 'Searching'
               }
             />
           </div>
@@ -242,7 +244,7 @@ export default function DroneAssetPanel({
         <section className="space-y-2">
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium text-slate-200">
-              Vaziyat Detektorlari
+              {isUz ? 'Vaziyat Detektorlari' : 'Situation Detectors'}
             </span>
             {sim.perception.trackId && (
               <button
@@ -251,11 +253,11 @@ export default function DroneAssetPanel({
                 className="inline-flex items-center gap-1 text-[11px] font-medium text-amber-300 hover:text-amber-200"
               >
                 <Eye className="w-3 h-3" />
-                <span>Nishonga fokus</span>
+                <span>{isUz ? 'Nishonga fokus' : 'Focus Target'}</span>
               </button>
             )}
           </div>
-          <SituationDetectorList items={detectors} />
+          <SituationDetectorList items={detectors} uiLang={uiLang} />
         </section>
       </div>
     </aside>

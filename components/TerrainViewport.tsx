@@ -4,6 +4,11 @@ import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import {
+  attachWebGLContextHandlers,
+  detectSoftwareWebGL,
+  isRendererContextLost,
+} from '@/lib/three/webglUtils';
 import { classifyTerrainBiome, sampleTerrainBilinear } from '@/lib/terrain/generator';
 import {
   AnalysisMode,
@@ -200,25 +205,23 @@ export default function TerrainViewport({
     const mountEl = containerRef.current;
     if (!mountEl) return;
 
-    const isSoftwareGl = (() => {
-      const probeCanvas = document.createElement('canvas');
-      const gl = probeCanvas.getContext('webgl2');
-      if (!gl) return true;
-      const ext = gl.getExtension('WEBGL_debug_renderer_info');
-      const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
-      const gpu = String(gl.getParameter(param));
-      gl.getExtension('WEBGL_lose_context')?.loseContext();
-      return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
-    })();
+    const isSoftwareGl = detectSoftwareWebGL();
 
     const width = Math.max(320, mountEl.clientWidth);
     const height = Math.max(240, mountEl.clientHeight);
 
-    const renderer = new THREE.WebGLRenderer({
-      antialias: !isSoftwareGl,
-      powerPreference: 'high-performance',
-      preserveDrawingBuffer: isSoftwareGl,
-    });
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({
+        antialias: !isSoftwareGl,
+        powerPreference: 'high-performance',
+        preserveDrawingBuffer: isSoftwareGl,
+      });
+    } catch (err) {
+      console.warn('WebGLRenderer initialization failed:', err);
+      queueMicrotask(() => setContextLost(true));
+      return;
+    }
     renderer.setSize(width, height);
     renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
     renderer.setClearColor(HORIZON_HEX, 1);
@@ -232,23 +235,17 @@ export default function TerrainViewport({
     renderer.domElement.style.height = '100%';
     mountEl.appendChild(renderer.domElement);
 
-    const onLost = (e: Event) => {
-      e.preventDefault();
-      setContextLost(true);
-    };
-    const onRestored = () => setContextLost(false);
-    renderer.domElement.addEventListener('webglcontextlost', onLost);
-    renderer.domElement.addEventListener('webglcontextrestored', onRestored);
-
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(HORIZON_HEX);
     scene.fog = new THREE.FogExp2(HORIZON_HEX, FOG_DENSITY);
 
     // Mandatory Studio Environment Map via RoomEnvironment
     const pmrem = new THREE.PMREMGenerator(renderer);
-    const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    const roomEnv = new RoomEnvironment();
+    const envTex = pmrem.fromScene(roomEnv, 0.04).texture;
     scene.environment = envTex;
     scene.environmentIntensity = 0.42;
+    roomEnv.dispose();
     pmrem.dispose();
 
     const camera = new THREE.PerspectiveCamera(44, width / height, 2, 12000);
@@ -436,12 +433,36 @@ export default function TerrainViewport({
     renderer.domElement.addEventListener('pointermove', onPointerMove);
     renderer.domElement.addEventListener('pointerleave', onPointerLeave);
 
-    if (!isSoftwareGl) {
-      renderer.compile(scene, camera);
-    }
+    // Animation loop with software-WebGL afterDraw pacing
+    let frameId = 0;
+    let disposed = false;
+    let isContextLost = isRendererContextLost(renderer);
+    let hasPreCompiled = false;
+
+    const detachContextHandlers = attachWebGLContextHandlers(
+      renderer,
+      () => {
+        isContextLost = true;
+        cancelAnimationFrame(frameId);
+        clearTimeout(frameId);
+        frameId = 0;
+        if (!disposed) setContextLost(true);
+      },
+      () => {
+        isContextLost = false;
+        hasPreCompiled = false;
+        if (!disposed) {
+          setContextLost(false);
+          if (frameId === 0) {
+            frameId = isSoftwareGl ? window.setTimeout(tick, 80) : requestAnimationFrame(tick);
+          }
+        }
+      }
+    );
 
     // ResizeObserver for crisp responsive viewport
     const resizeObserver = new ResizeObserver((entries) => {
+      if (disposed || isContextLost || isRendererContextLost(renderer)) return;
       const entry = entries[0];
       if (!entry) return;
       const w = Math.max(320, Math.floor(entry.contentRect.width));
@@ -452,13 +473,11 @@ export default function TerrainViewport({
     });
     resizeObserver.observe(mountEl);
 
-    // Animation loop with software-WebGL afterDraw pacing
-    let frameId = 0;
-    let disposed = false;
     let prevTime = performance.now();
     const startTime = prevTime;
 
     function afterDraw(cb: () => void) {
+      if (disposed || isContextLost || isRendererContextLost(renderer)) return;
       const gl = renderer.getContext() as WebGL2RenderingContext;
       const sync = gl.fenceSync ? gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0) : null;
       if (!sync) {
@@ -467,7 +486,7 @@ export default function TerrainViewport({
       }
       gl.flush();
       const poll = () => {
-        if (disposed) {
+        if (disposed || isContextLost || isRendererContextLost(renderer)) {
           gl.deleteSync(sync);
           return;
         }
@@ -483,7 +502,13 @@ export default function TerrainViewport({
     }
 
     function tick() {
-      if (disposed) return;
+      frameId = 0;
+      if (disposed || isContextLost || isRendererContextLost(renderer)) return;
+      if (!hasPreCompiled && !isSoftwareGl) {
+        hasPreCompiled = true;
+        renderer.compile(scene, camera);
+        if (disposed || isContextLost || isRendererContextLost(renderer)) return;
+      }
       const now = performance.now();
       const dt = Math.min(0.1, (now - prevTime) / 1000);
       const elapsed = (now - startTime) / 1000;
@@ -512,7 +537,9 @@ export default function TerrainViewport({
       ocean.update(elapsed, paramsRef.current.seaLevelM);
       river.update(elapsed);
 
+      if (disposed || isContextLost || isRendererContextLost(renderer)) return;
       renderer.render(scene, camera);
+      if (disposed || isContextLost || isRendererContextLost(renderer)) return;
 
       if (isSoftwareGl) {
         afterDraw(tick);
@@ -522,8 +549,7 @@ export default function TerrainViewport({
     }
 
     if (isSoftwareGl) {
-      renderer.render(scene, camera);
-      afterDraw(tick);
+      frameId = window.setTimeout(tick, 80);
     } else {
       frameId = requestAnimationFrame(tick);
     }
@@ -533,12 +559,11 @@ export default function TerrainViewport({
       cancelAnimationFrame(frameId);
       clearTimeout(frameId);
       resizeObserver.disconnect();
+      detachContextHandlers();
       controls.removeEventListener('start', onControlStart);
       controls.dispose();
       renderer.domElement.removeEventListener('pointermove', onPointerMove);
       renderer.domElement.removeEventListener('pointerleave', onPointerLeave);
-      renderer.domElement.removeEventListener('webglcontextlost', onLost);
-      renderer.domElement.removeEventListener('webglcontextrestored', onRestored);
 
       geo0.dispose();
       geo1.dispose();
@@ -552,6 +577,8 @@ export default function TerrainViewport({
       probeRingMat.dispose();
       envTex.dispose();
       renderer.dispose();
+      renderer.domElement.width = 1;
+      renderer.domElement.height = 1;
       if (renderer.domElement.parentNode === mountEl) {
         mountEl.removeChild(renderer.domElement);
       }

@@ -211,17 +211,22 @@ export function buildMacroTerrainMesh(
         vec3 wn = normalize(vTerrainWorldNormal);
         vec3 triW = triWeights(wn);
 
-        // True 3D triplanar crag relief projected onto the surface tangent plane (zero vertical wall streaking)
+        // Distance-gated 3D triplanar crag relief projected onto the surface tangent plane (zero vertical wall streaking)
+        float terrainCamDist = length(cameraPosition - vTerrainWorldPos);
+        float cragMask = clamp(max(smoothstep(0.12, 0.32, 1.0 - max(0.0, wn.y)), smoothstep(550.0, 1550.0, alt)), 0.0, 1.0);
         float cragScale = 0.0095;
         float cragEps = 14.0;
-        float cragC = triplanarCrag(vTerrainWorldPos, triW, cragScale);
-        float cragDx = triplanarCrag(vTerrainWorldPos + vec3(cragEps, 0.0, 0.0), triW, cragScale) - cragC;
-        float cragDy = triplanarCrag(vTerrainWorldPos + vec3(0.0, cragEps, 0.0), triW, cragScale) - cragC;
-        float cragDz = triplanarCrag(vTerrainWorldPos + vec3(0.0, 0.0, cragEps), triW, cragScale) - cragC;
-        vec3 cragGrad = vec3(cragDx, cragDy, cragDz);
-        cragGrad -= wn * dot(cragGrad, wn);
-        float cragMask = clamp(max(smoothstep(0.12, 0.32, 1.0 - max(0.0, wn.y)), smoothstep(550.0, 1550.0, alt)), 0.0, 1.0);
-        vec3 craggyWorldNormal = normalize(wn - cragGrad * (4.2 * cragMask));
+        float cragC = cragMask > 0.01 ? triplanarCrag(vTerrainWorldPos, triW, cragScale) : 0.45;
+        vec3 cragGrad = vec3(0.0);
+        if (cragMask > 0.01 && terrainCamDist < 3200.0) {
+          float cragDx = triplanarCrag(vTerrainWorldPos + vec3(cragEps, 0.0, 0.0), triW, cragScale) - cragC;
+          float cragDy = triplanarCrag(vTerrainWorldPos + vec3(0.0, cragEps, 0.0), triW, cragScale) - cragC;
+          float cragDz = triplanarCrag(vTerrainWorldPos + vec3(0.0, 0.0, cragEps), triW, cragScale) - cragC;
+          cragGrad = vec3(cragDx, cragDy, cragDz);
+          cragGrad -= wn * dot(cragGrad, wn);
+        }
+        float cragDistFade = 1.0 - smoothstep(2200.0, 3200.0, terrainCamDist);
+        vec3 craggyWorldNormal = normalize(wn - cragGrad * (4.2 * cragMask * cragDistFade));
 
         float slopeAmt = clamp(1.0 - max(0.0, wn.y), 0.0, 1.0);
         float microSlopeAmt = clamp(1.0 - max(0.0, craggyWorldNormal.y), 0.0, 1.0);
@@ -230,8 +235,12 @@ export function buildMacroTerrainMesh(
 
         float fbmMacro = triplanarFbm(vTerrainWorldPos, triW, 0.0012);
         float fbmLarge = triplanarFbm(vTerrainWorldPos + vec3(310.0, 95.0, 170.0), triW, 0.0044);
-        float fbmDetail = triplanarFbm(vTerrainWorldPos, triW, 0.024);
-        float fbmMicro = triplanarFbm(vTerrainWorldPos, triW, 0.082);
+        float fbmDetail = terrainCamDist < 3600.0
+          ? mix(0.5, triplanarFbm(vTerrainWorldPos, triW, 0.024), 1.0 - smoothstep(2400.0, 3600.0, terrainCamDist))
+          : 0.5;
+        float fbmMicro = terrainCamDist < 1200.0
+          ? mix(0.5, triplanarFbm(vTerrainWorldPos, triW, 0.082), 1.0 - smoothstep(700.0, 1200.0, terrainCamDist))
+          : 0.5;
 
         // 1. Craggy Weathered Alpine Granite & Slate Bedrock (3D triplanar detail, crisp fractures)
         vec3 slateGully = vec3(0.038, 0.043, 0.052);
@@ -946,6 +955,10 @@ const SKY_FRAGMENT_SHADER = `
   precision highp float;
   uniform vec3 sunDir;
   uniform vec3 fogColor;
+  uniform vec3 zenithColor;
+  uniform vec3 midSkyColor;
+  uniform float cloudCover;
+  uniform float cloudDarkness;
   uniform float time;
   varying vec3 vWorldDir;
 
@@ -981,8 +994,8 @@ const SKY_FRAGMENT_SHADER = `
     float up = clamp(dir.y, -0.2, 1.0);
 
     // Rayleigh atmospheric vertical gradient
-    vec3 zenith = vec3(0.07, 0.19, 0.37);
-    vec3 midSky = vec3(0.20, 0.42, 0.64);
+    vec3 zenith = zenithColor;
+    vec3 midSky = midSkyColor;
     vec3 horizon = fogColor;
 
     vec3 sky = mix(horizon, midSky, smoothstep(0.0, 0.26, max(0.0, up)));
@@ -993,18 +1006,22 @@ const SKY_FRAGMENT_SHADER = `
       sky = mix(horizon, horizon * 0.45, clamp(-up * 4.0, 0.0, 1.0));
     }
 
-    // Mie solar forward scattering halo + crisp sun disc
+    // Mie solar forward scattering halo + crisp sun disc (attenuated by overcast/storm clouds)
+    float sunVis = clamp(1.0 - cloudDarkness * 0.85, 0.12, 1.0);
     float sunDot = max(0.0, dot(dir, L));
     float mieGlow = pow(sunDot, 10.0) * 0.34 + pow(sunDot, 90.0) * 0.55;
     float sunDisc = smoothstep(0.9992, 0.99985, sunDot) * 2.2;
-    sky += vec3(1.0, 0.91, 0.76) * (mieGlow + sunDisc) * smoothstep(-0.08, 0.08, dir.y);
+    sky += vec3(1.0, 0.91, 0.76) * (mieGlow + sunDisc) * sunVis * smoothstep(-0.08, 0.08, dir.y);
 
-    // Subtle high-altitude cirrus cloud wisps above 3deg elevation
+    // Subtle high-altitude cirrus or thick storm deck clouds above 3deg elevation
     if (dir.y > 0.03) {
       vec2 cloudUv = dir.xz / (dir.y + 0.18) * 1.45 + vec2(time * 0.004, time * 0.0015);
       float cl = fbm(cloudUv);
-      float cloudMask = smoothstep(0.54, 0.82, cl) * smoothstep(0.03, 0.22, dir.y) * 0.42;
-      vec3 cloudCol = mix(vec3(0.84, 0.91, 0.97), vec3(1.0, 0.95, 0.88), pow(sunDot, 3.0) * 0.65);
+      float lo = mix(0.58, 0.24, clamp(cloudCover, 0.0, 1.0));
+      float cloudMask = smoothstep(lo, lo + 0.28, cl) * smoothstep(0.03, 0.22, dir.y) * clamp(cloudCover, 0.15, 0.96);
+      vec3 brightCloud = mix(vec3(0.84, 0.91, 0.97), vec3(1.0, 0.90, 0.78), pow(sunDot, 3.0) * 0.65);
+      vec3 darkCloud = mix(vec3(0.14, 0.17, 0.22), vec3(0.28, 0.33, 0.40), cl);
+      vec3 cloudCol = mix(brightCloud, darkCloud, clamp(cloudDarkness, 0.0, 1.0));
       sky = mix(sky, cloudCol, cloudMask);
     }
 
@@ -1016,6 +1033,14 @@ const SKY_FRAGMENT_SHADER = `
 
 export interface AtmosphericSky {
   mesh: THREE.Mesh;
+  setAtmosphere: (params: {
+    sunDir: THREE.Vector3;
+    horizonHex: number;
+    zenithHex: number;
+    midSkyHex: number;
+    cloudCover: number;
+    cloudDarkness: number;
+  }) => void;
   update: (elapsed: number) => void;
   dispose: () => void;
 }
@@ -1031,6 +1056,10 @@ export function buildAtmosphericSkyDome(
     uniforms: {
       sunDir: { value: sunDir.clone().normalize() },
       fogColor: { value: new THREE.Color(horizonHex) },
+      zenithColor: { value: new THREE.Color(0.07, 0.19, 0.37) },
+      midSkyColor: { value: new THREE.Color(0.2, 0.42, 0.64) },
+      cloudCover: { value: 0.42 },
+      cloudDarkness: { value: 0.0 },
       time: { value: 0 },
     },
     side: THREE.BackSide,
@@ -1040,6 +1069,14 @@ export function buildAtmosphericSkyDome(
   const mesh = new THREE.Mesh(geo, mat);
   return {
     mesh,
+    setAtmosphere: ({ sunDir: nextSun, horizonHex: h, zenithHex: z, midSkyHex: m, cloudCover, cloudDarkness }) => {
+      mat.uniforms.sunDir.value.copy(nextSun).normalize();
+      mat.uniforms.fogColor.value.setHex(h);
+      mat.uniforms.zenithColor.value.setHex(z);
+      mat.uniforms.midSkyColor.value.setHex(m);
+      mat.uniforms.cloudCover.value = cloudCover;
+      mat.uniforms.cloudDarkness.value = cloudDarkness;
+    },
     update: (elapsed: number) => {
       mat.uniforms.time.value = elapsed;
     },

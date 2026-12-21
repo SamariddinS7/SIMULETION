@@ -2,9 +2,14 @@
 
 import React from 'react';
 import { CheckCircle2, AlertTriangle, XCircle } from 'lucide-react';
-import { DetectorTone, SituationDetectorItem } from '@/lib/sim/types';
+import { DetectorTone, SituationDetectorItem, UiLanguage } from '@/lib/sim/types';
 
-export function toneLabel(tone: DetectorTone): string {
+export function toneLabel(tone: DetectorTone, uiLang: UiLanguage = 'uz'): string {
+  if (uiLang === 'en') {
+    if (tone === 'critical') return 'Critical';
+    if (tone === 'caution') return 'Caution';
+    return 'Nominal';
+  }
   if (tone === 'critical') return 'Xavf';
   if (tone === 'caution') return 'Diqqat';
   return 'Normal';
@@ -58,8 +63,10 @@ export function DetectorToneIcon({
 
 export default function SituationDetectorList({
   items,
+  uiLang = 'uz',
 }: {
   items: SituationDetectorItem[];
+  uiLang?: UiLanguage;
 }) {
   return (
     <div className="space-y-1.5">
@@ -81,7 +88,7 @@ export default function SituationDetectorList({
               <span
                 className={`font-mono text-[11px] font-medium tabular-nums shrink-0 ${st.badgeText}`}
               >
-                {toneLabel(item.tone)} · {item.statusText}
+                {toneLabel(item.tone, uiLang)} · {item.statusText}
               </span>
             </div>
             <p className="text-[11px] text-slate-400 pl-5">{item.detail}</p>

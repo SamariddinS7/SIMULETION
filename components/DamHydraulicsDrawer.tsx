@@ -26,7 +26,8 @@ import {
   HydraulicInputParams,
   HydraulicTelemetry,
 } from '@/lib/dam/physics';
-import { SimulationState } from '@/lib/sim/types';
+import { UI_STRINGS } from '@/lib/i18n/ui';
+import { SimulationState, UiLanguage } from '@/lib/sim/types';
 
 export type DamSubCameraPreset = 'dam_landslide' | 'dam_crest' | 'dam_sluice' | 'dam_upstream';
 
@@ -49,6 +50,7 @@ interface DamHydraulicsDrawerProps {
   hasCustomDam?: boolean;
   onRestoreDefaultDam?: () => void;
   sim?: SimulationState;
+  uiLang?: UiLanguage;
 }
 
 export default function DamHydraulicsDrawer({
@@ -70,8 +72,11 @@ export default function DamHydraulicsDrawer({
   hasCustomDam = false,
   onRestoreDefaultDam,
   sim,
+  uiLang = 'uz',
 }: DamHydraulicsDrawerProps) {
   const [damUploadError, setDamUploadError] = React.useState('');
+  const t = UI_STRINGS[uiLang];
+  const isUz = uiLang === 'uz';
   if (!open) return null;
 
   const capacityPct = Math.min(110, Math.max(0, telemetry.capacityPct));
@@ -86,37 +91,37 @@ export default function DamHydraulicsDrawer({
 
   const statusConfig = {
     NOMINAL: {
-      label: 'NOMINAL HOVUZ',
+      label: t.damStatusLabels.NOMINAL,
       badgeClass: 'bg-emerald-950/80 text-emerald-300 border-emerald-700/60',
       icon: <ShieldCheck className="w-4 h-4 text-emerald-400" />,
     },
     ELEVATED: {
-      label: "KO'TARILGAN SATX",
+      label: t.damStatusLabels.ELEVATED,
       badgeClass: 'bg-blue-950/80 text-blue-300 border-blue-700/60',
       icon: <ShieldCheck className="w-4 h-4 text-blue-400" />,
     },
     HIGH_SPILL: {
-      label: 'SUV TASHLAGICH FAOL',
+      label: t.damStatusLabels.HIGH_SPILL,
       badgeClass: 'bg-cyan-950/80 text-cyan-300 border-cyan-700/60',
       icon: <Waves className="w-4 h-4 text-cyan-400" />,
     },
     WARNING_FLOOD: {
-      label: 'TOSHQIN XAVFI',
+      label: t.damStatusLabels.WARNING_FLOOD,
       badgeClass: 'bg-amber-950/80 text-amber-300 border-amber-700/60',
       icon: <AlertTriangle className="w-4 h-4 text-amber-400" />,
     },
     CRITICAL_OVERTOPPING: {
-      label: 'XAVFLI OSHIB KETISH (OVERTOP)',
+      label: t.damStatusLabels.CRITICAL_OVERTOPPING,
       badgeClass: 'bg-rose-950/90 text-rose-200 border-rose-600 font-bold',
       icon: <ShieldAlert className="w-4 h-4 text-rose-400" />,
     },
   }[telemetry.structuralStatus];
 
   const camViews: { id: DamSubCameraPreset; label: string }[] = [
-    { id: 'dam_landslide', label: 'Umumiy' },
-    { id: 'dam_crest', label: 'Qirg‘oq Yo‘l' },
-    { id: 'dam_sluice', label: 'Pastki Shlyuz' },
-    { id: 'dam_upstream', label: 'Yuqori Ko‘l' },
+    { id: 'dam_landslide', label: uiLang === 'uz' ? 'Umumiy' : 'Overview' },
+    { id: 'dam_crest', label: uiLang === 'uz' ? 'Qirg‘oq Yo‘l' : 'Crest' },
+    { id: 'dam_sluice', label: uiLang === 'uz' ? 'Pastki Shlyuz' : 'Sluice' },
+    { id: 'dam_upstream', label: uiLang === 'uz' ? 'Yuqori Ko‘l' : 'Upstream' },
   ];
 
   return (
@@ -132,10 +137,10 @@ export default function DamHydraulicsDrawer({
           </div>
           <div>
             <h2 className="text-sm font-bold text-slate-100 flex items-center gap-2">
-              To&apos;g&apos;on Gidravlikasi &amp; Fizika
+              {t.damTitle}
             </h2>
             <p className="text-[11px] text-slate-400 font-mono">
-              Real-vaqt dV/dt Oqim Balansi • PBR To&apos;g&apos;on Modeli
+              {t.damSubtitle}
             </p>
           </div>
         </div>
@@ -161,7 +166,7 @@ export default function DamHydraulicsDrawer({
             <span>{statusConfig.label}</span>
           </div>
           <div className="text-right font-mono">
-            <div className="text-[10px] text-slate-400 uppercase">Sig&apos;im</div>
+            <div className="text-[10px] text-slate-400 uppercase">{isUz ? "Sig'im" : 'Capacity'}</div>
             <div className="text-xs font-bold">{capacityPct.toFixed(1)}%</div>
           </div>
         </div>
@@ -178,7 +183,15 @@ export default function DamHydraulicsDrawer({
             }`}
           >
             {damRunning ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-            <span>{damRunning ? 'Fizika Faol' : 'Fizikani Yoqish'}</span>
+            <span>
+              {damRunning
+                ? uiLang === 'uz'
+                  ? 'Fizika Faol'
+                  : 'Physics Running'
+                : uiLang === 'uz'
+                  ? 'Fizikani Yoqish'
+                  : 'Start Physics'}
+            </span>
           </button>
 
           <div className="flex items-center gap-1 bg-slate-950/90 p-1 rounded-lg border border-slate-800">
@@ -206,7 +219,7 @@ export default function DamHydraulicsDrawer({
               title="Alohida Kanyon Studiya Ko'rinishi"
             >
               <Eye className="w-3.5 h-3.5 text-cyan-400" />
-              <span>Kanyon Studiya</span>
+              <span>{isUz ? 'Kanyon Studiya' : 'Canyon Studio'}</span>
             </button>
           )}
         </div>
@@ -215,11 +228,11 @@ export default function DamHydraulicsDrawer({
         <div className="p-3 rounded-xl bg-slate-900/80 border border-slate-800 space-y-2">
           <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-200">
             <FolderOpen className="w-3.5 h-3.5 text-cyan-400" />
-            <span>Maxsus 3D To&apos;g&apos;on Modelini Yuklash (.GLB / .GLTF)</span>
+            <span>{isUz ? "Maxsus 3D To'g'on Modelini Yuklash (.GLB / .GLTF)" : 'Load Custom 3D Dam Model (.GLB / .GLTF)'}</span>
           </div>
           <label className="flex items-center justify-center px-4 py-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 cursor-pointer transition-colors text-xs font-medium">
             <Upload className="w-4 h-4 mr-2 text-cyan-400" />
-            <span>.GLB / .GLTF Faylni Tanlang</span>
+            <span>{isUz ? '.GLB / .GLTF Faylni Tanlang' : 'Choose .GLB / .GLTF File'}</span>
             <input
               type="file"
               accept=".glb,.gltf"
@@ -252,11 +265,13 @@ export default function DamHydraulicsDrawer({
               className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-slate-950 hover:bg-slate-800 text-cyan-300 border border-cyan-500/40 transition-colors text-xs font-medium"
             >
               <RotateCcw className="w-3.5 h-3.5" />
-              <span>Standart Beton To&apos;g&apos;onga Qaytish</span>
+              <span>{isUz ? "Standart Beton To'g'onga Qaytish" : 'Restore Default Concrete Dam'}</span>
             </button>
           )}
           <p className="text-[10px] text-slate-400 font-mono">
-            Kompyuteringizdan .glb yoki .gltf fayl tanlang. Eski to&apos;g&apos;on o&apos;rnini egallaydi va avtomatik poydevorga moslashadi.
+            {isUz
+              ? "Kompyuteringizdan .glb yoki .gltf fayl tanlang. Eski to'g'on o'rnini egallaydi va avtomatik poydevorga moslashadi."
+              : 'Select a .glb or .gltf file to replace the default dam with automatic foundation fitting.'}
           </p>
         </div>
 
@@ -264,7 +279,7 @@ export default function DamHydraulicsDrawer({
         <div className="p-2.5 rounded-xl bg-slate-900/70 border border-slate-800 space-y-2">
           <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-400">
             <Camera className="w-3.5 h-3.5 text-cyan-400" />
-            <span>To&apos;g&apos;on Kamera Rakurslari</span>
+            <span>{isUz ? "To'g'on Kamera Rakurslari" : 'Dam Camera Angles'}</span>
           </div>
           <div className="grid grid-cols-4 gap-1.5">
             {camViews.map((cv) => {
@@ -290,7 +305,9 @@ export default function DamHydraulicsDrawer({
         {/* Storage Capacity Gauge Card */}
         <div className="p-3.5 rounded-xl bg-slate-900/80 border border-slate-800 space-y-2">
           <div className="flex justify-between items-center text-xs">
-            <span className="font-semibold text-slate-300">Suv Ombori Sig&apos;imi (V / Vmax)</span>
+            <span className="font-semibold text-slate-300">
+              {isUz ? "Suv Ombori Sig'imi (V / Vmax)" : 'Reservoir Storage (V / Vmax)'}
+            </span>
             <span className="font-mono text-cyan-300 font-bold">
               {(telemetry.reservoirVolumeM3 / 1e6).toFixed(2)} Mm³ / 65.0 Mm³
             </span>
@@ -302,9 +319,9 @@ export default function DamHydraulicsDrawer({
             />
           </div>
           <div className="flex justify-between text-[10px] font-mono text-slate-400">
-            <span>Satx: {telemetry.waterElevationM.toFixed(2)}m MSL</span>
-            <span>Chuqurlik: {telemetry.waterDepthM.toFixed(1)}m</span>
-            <span>Maydon: {(telemetry.surfaceAreaM2 / 1e6).toFixed(2)} km²</span>
+            <span>{isUz ? 'Satx' : 'Elev'}: {telemetry.waterElevationM.toFixed(2)}m MSL</span>
+            <span>{isUz ? 'Chuqurlik' : 'Depth'}: {telemetry.waterDepthM.toFixed(1)}m</span>
+            <span>{isUz ? 'Maydon' : 'Area'}: {(telemetry.surfaceAreaM2 / 1e6).toFixed(2)} km²</span>
           </div>
         </div>
 
@@ -313,7 +330,7 @@ export default function DamHydraulicsDrawer({
           <div className="flex items-center justify-between text-xs font-semibold text-slate-300 border-b border-slate-800 pb-2">
             <span className="flex items-center gap-1.5">
               <Activity className="w-3.5 h-3.5 text-cyan-400" />
-              Oqim Balansi (dV/dt = Qin - Qout - Qloss)
+              {isUz ? 'Oqim Balansi (dV/dt)' : 'Flow Balance (dV/dt)'}
             </span>
             <span
               className={`font-mono text-[11px] ${
@@ -327,48 +344,48 @@ export default function DamHydraulicsDrawer({
 
           <div className="grid grid-cols-2 gap-2 text-[11px] font-mono">
             <div className="bg-slate-950/60 p-2 rounded-lg border border-slate-800/80">
-              <div className="text-[10px] text-slate-400">Jami Kiruvchi (Qin)</div>
+              <div className="text-[10px] text-slate-400">{isUz ? 'Jami Kiruvchi (Qin)' : 'Total Inflow (Qin)'}</div>
               <div className="text-sm font-bold text-emerald-400">
                 +{telemetry.qInflowTotalM3s.toFixed(0)} m³/s
               </div>
               <div className="text-[9px] text-slate-500">
-                Irmoq: {telemetry.qTributaryM3s.toFixed(0)} | Yomg&apos;ir: {telemetry.qPrecipitationM3s.toFixed(0)}
+                {isUz ? 'Irmoq' : 'Trib'}: {telemetry.qTributaryM3s.toFixed(0)} | {isUz ? "Yomg'ir" : 'Rain'}: {telemetry.qPrecipitationM3s.toFixed(0)}
               </div>
             </div>
 
             <div className="bg-slate-950/60 p-2 rounded-lg border border-slate-800/80">
-              <div className="text-[10px] text-slate-400">Jami Chiqayotgan (Qout)</div>
+              <div className="text-[10px] text-slate-400">{isUz ? 'Jami Chiqayotgan (Qout)' : 'Total Outflow (Qout)'}</div>
               <div className="text-sm font-bold text-cyan-300">
                 -{telemetry.qOutflowTotalM3s.toFixed(0)} m³/s
               </div>
               <div className="text-[9px] text-slate-500">
-                Shlyuz: {telemetry.qSluiceM3s.toFixed(0)} | Tashlama: {telemetry.qSpillwayM3s.toFixed(0)}
+                {isUz ? 'Shlyuz' : 'Sluice'}: {telemetry.qSluiceM3s.toFixed(0)} | {isUz ? 'Tashlama' : 'Spill'}: {telemetry.qSpillwayM3s.toFixed(0)}
               </div>
             </div>
 
             <div className="bg-slate-950/60 p-2 rounded-lg border border-slate-800/80">
-              <div className="text-[10px] text-slate-400">Shlyuz Oqim Tezligi</div>
+              <div className="text-[10px] text-slate-400">{isUz ? 'Shlyuz Oqim Tezligi' : 'Sluice Jet Velocity'}</div>
               <div className="text-sm font-bold text-slate-100">
                 {telemetry.sluiceJetVelocityMps.toFixed(1)} m/s
               </div>
               <div className="text-[9px] text-slate-500">
-                Gidravlik Bosim Boshi: {telemetry.hydraulicHeadM.toFixed(1)}m
+                {isUz ? 'Bosim boshi' : 'Head'}: {telemetry.hydraulicHeadM.toFixed(1)}m
               </div>
             </div>
 
             <div className="bg-slate-950/60 p-2 rounded-lg border border-slate-800/80">
-              <div className="text-[10px] text-slate-400">To&apos;g&apos;on Bosim Kuchi (F_H)</div>
+              <div className="text-[10px] text-slate-400">{isUz ? "To'g'on Bosim Kuchi (F_H)" : 'Hydrostatic Thrust (F_H)'}</div>
               <div className="text-sm font-bold text-amber-300">
                 {telemetry.totalHorizontalThrustMN.toFixed(0)} MN
               </div>
               <div className="text-[9px] text-slate-500">
-                Tub Bosimi: {telemetry.baseHydrostaticPressureKPa.toFixed(0)} kPa
+                {isUz ? 'Tub bosimi' : 'Base'}: {telemetry.baseHydrostaticPressureKPa.toFixed(0)} kPa
               </div>
             </div>
           </div>
 
           <div className="flex items-center justify-between pt-1 border-t border-slate-800/80 text-[11px] font-mono">
-            <span className="text-slate-400">Mustahkamlik Koeffitsienti (FOS):</span>
+            <span className="text-slate-400">{isUz ? 'Mustahkamlik (FOS):' : 'Factor of Safety (FOS):'}</span>
             <span
               className={`font-bold ${
                 telemetry.factorOfSafety > 2.0
@@ -378,13 +395,13 @@ export default function DamHydraulicsDrawer({
                   : 'text-rose-400'
               }`}
             >
-              {telemetry.factorOfSafety.toFixed(2)} ({telemetry.factorOfSafety > 1.5 ? 'Xavfsiz' : 'Xavfli'})
+              {telemetry.factorOfSafety.toFixed(2)} ({telemetry.factorOfSafety > 1.5 ? (isUz ? 'Xavfsiz' : 'Safe') : (isUz ? 'Xavfli' : 'At Risk')})
             </span>
           </div>
 
           {sim && (
             <div className="flex items-center justify-between pt-1 border-t border-slate-800/80 text-[11px] font-mono">
-              <span className="text-slate-400">Quyi Daryo Tezligi (SAR Bog&apos;liq):</span>
+              <span className="text-slate-400">{isUz ? "Quyi Daryo Tezligi (SAR Bog'liq):" : 'Downstream River Speed (Coupled):'}</span>
               <span className="text-cyan-300 font-bold" data-testid="dam-coupled-river-speed">
                 {sim.effectiveCurrentSpeedMps.toFixed(2)} m/s
               </span>
@@ -397,7 +414,7 @@ export default function DamHydraulicsDrawer({
           <div className="flex items-center justify-between text-xs font-semibold text-slate-300 border-b border-slate-800 pb-2">
             <span className="flex items-center gap-1.5">
               <Sliders className="w-3.5 h-3.5 text-cyan-400" />
-              Gidravlik Boshqaruv Dastaklari
+              {isUz ? 'Gidravlik Boshqaruv Dastaklari' : 'Hydraulic Control Gates'}
             </span>
             <button
               type="button"
@@ -405,7 +422,7 @@ export default function DamHydraulicsDrawer({
               className="text-[10px] font-mono text-slate-400 hover:text-slate-100 flex items-center gap-1"
             >
               <RotateCcw className="w-3 h-3" />
-              Qayta O&apos;rnatish
+              {isUz ? "Qayta O'rnatish" : 'Reset'}
             </button>
           </div>
 
@@ -414,7 +431,7 @@ export default function DamHydraulicsDrawer({
             <div className="flex items-center justify-between mb-1">
               <span className="flex items-center gap-1 text-slate-300">
                 <Droplets className="w-3.5 h-3.5 text-emerald-400" />
-                Pastki Shlyuz Darvozasi (Chute Portal)
+                {isUz ? 'Pastki Shlyuz Darvozasi (Chute)' : 'Bottom Sluice Gate (Chute)'}
               </span>
               <span className="font-mono text-emerald-300 font-bold">
                 {inputs.sluiceGateOpenPct.toFixed(0)}%
@@ -432,9 +449,9 @@ export default function DamHydraulicsDrawer({
               className="w-full accent-emerald-400 h-1.5 bg-slate-800 rounded-lg cursor-pointer"
             />
             <div className="flex justify-between text-[10px] text-slate-500 font-mono mt-0.5">
-              <span>Yopiq (0%)</span>
-              <span>Ishchi Holat (75%)</span>
-              <span>To&apos;liq Ochiq (100%)</span>
+              <span>{isUz ? 'Yopiq (0%)' : 'Closed (0%)'}</span>
+              <span>{isUz ? 'Ishchi (75%)' : 'Normal (75%)'}</span>
+              <span>{isUz ? "To'liq (100%)" : 'Full (100%)'}</span>
             </div>
           </div>
 
@@ -443,7 +460,7 @@ export default function DamHydraulicsDrawer({
             <div className="flex items-center justify-between mb-1">
               <span className="flex items-center gap-1 text-slate-300">
                 <Gauge className="w-3.5 h-3.5 text-amber-400" />
-                Yuqori Radial Suv Tashlagich Darvozalari (3 Ta)
+                {isUz ? 'Yuqori Radial Darvozalar (3 Ta)' : 'Crest Radial Spillway Gates (×3)'}
               </span>
               <span className="font-mono text-amber-300 font-bold">
                 {inputs.spillwayGateOpenPct.toFixed(0)}%
@@ -461,9 +478,9 @@ export default function DamHydraulicsDrawer({
               className="w-full accent-amber-400 h-1.5 bg-slate-800 rounded-lg cursor-pointer"
             />
             <div className="flex justify-between text-[10px] text-slate-500 font-mono mt-0.5">
-              <span>Yopiq (0%)</span>
-              <span>Yarim Ochiq (50%)</span>
-              <span>Favqulodda Ochiq (100%)</span>
+              <span>{isUz ? 'Yopiq (0%)' : 'Closed (0%)'}</span>
+              <span>{isUz ? 'Yarim (50%)' : 'Half (50%)'}</span>
+              <span>{isUz ? 'Favqulodda (100%)' : 'Max (100%)'}</span>
             </div>
           </div>
 
@@ -472,7 +489,7 @@ export default function DamHydraulicsDrawer({
             <div className="flex items-center justify-between mb-1">
               <span className="flex items-center gap-1 text-slate-300">
                 <Waves className="w-3.5 h-3.5 text-cyan-400" />
-                Yuqori Tog&apos; Irmog&apos;i Oqimi (Inflow)
+                {isUz ? "Yuqori Tog' Irmog'i (Inflow)" : 'Mountain Tributary Inflow'}
               </span>
               <span className="font-mono text-cyan-300 font-bold">
                 {inputs.tributaryInflowM3s.toFixed(0)} m³/s
@@ -490,9 +507,9 @@ export default function DamHydraulicsDrawer({
               className="w-full accent-cyan-400 h-1.5 bg-slate-800 rounded-lg cursor-pointer"
             />
             <div className="flex justify-between text-[10px] text-slate-500 font-mono mt-0.5">
-              <span>0 (Quruq)</span>
+              <span>{isUz ? '0 (Quruq)' : '0 (Dry)'}</span>
               <span>420 (Normal)</span>
-              <span>2,000 (Sel)</span>
+              <span>{isUz ? '2,000 (Sel)' : '2,000 (Surge)'}</span>
             </div>
           </div>
 
@@ -501,7 +518,7 @@ export default function DamHydraulicsDrawer({
             <div className="flex items-center justify-between mb-1">
               <span className="flex items-center gap-1 text-slate-300">
                 <CloudRain className="w-3.5 h-3.5 text-blue-400" />
-                Hovuzdagi Kuchli Yomg&apos;ir (Storm Rainfall)
+                {isUz ? "Hovuzdagi Yomg'ir (Rainfall)" : 'Basin Storm Rainfall'}
               </span>
               <span className="font-mono text-blue-300 font-bold">
                 {inputs.rainIntensityMmH.toFixed(0)} mm/h
@@ -519,9 +536,9 @@ export default function DamHydraulicsDrawer({
               className="w-full accent-blue-400 h-1.5 bg-slate-800 rounded-lg cursor-pointer"
             />
             <div className="flex justify-between text-[10px] text-slate-500 font-mono mt-0.5">
-              <span>0 (Ochiq)</span>
-              <span>15 (Yomg&apos;ir)</span>
-              <span>80 (Musson)</span>
+              <span>{isUz ? '0 (Ochiq)' : '0 (Clear)'}</span>
+              <span>{isUz ? "15 (Yomg'ir)" : '15 (Rain)'}</span>
+              <span>{isUz ? '80 (Musson)' : '80 (Monsoon)'}</span>
             </div>
           </div>
         </div>
@@ -529,7 +546,7 @@ export default function DamHydraulicsDrawer({
         {/* Quick Disaster & Operating Scenarios */}
         <div className="p-3.5 rounded-xl bg-slate-900/80 border border-slate-800 space-y-2">
           <div className="text-xs font-semibold text-slate-300">
-            Tezkor Gidrologik Stsenariylar
+            {isUz ? 'Tezkor Gidrologik Stsenariylar' : 'Quick Hydrology Presets'}
           </div>
           <div className="grid grid-cols-2 gap-2">
             <button
@@ -544,8 +561,8 @@ export default function DamHydraulicsDrawer({
               }
               className="p-2 rounded-lg bg-slate-800/90 hover:bg-slate-700 text-left border border-slate-700/80 transition-colors"
             >
-              <div className="font-semibold text-slate-200">Normal Holat</div>
-              <div className="text-[10px] text-slate-400">420 m³/s, Shlyuz 75%</div>
+              <div className="font-semibold text-slate-200">{isUz ? 'Normal Holat' : 'Nominal Pool'}</div>
+              <div className="text-[10px] text-slate-400">{isUz ? '420 m³/s, Shlyuz 75%' : '420 m³/s, Sluice 75%'}</div>
             </button>
 
             <button
@@ -560,8 +577,8 @@ export default function DamHydraulicsDrawer({
               }
               className="p-2 rounded-lg bg-slate-800/90 hover:bg-slate-700 text-left border border-slate-700/80 transition-colors"
             >
-              <div className="font-semibold text-amber-300">Musson Toshiqi</div>
-              <div className="text-[10px] text-slate-400">Yuqori oqim va sel</div>
+              <div className="font-semibold text-amber-300">{isUz ? 'Musson Toshiqi' : 'Monsoon Flood'}</div>
+              <div className="text-[10px] text-slate-400">{isUz ? 'Yuqori oqim va sel' : 'Peak inflow & runoff'}</div>
             </button>
 
             <button
@@ -576,8 +593,8 @@ export default function DamHydraulicsDrawer({
               }
               className="p-2 rounded-lg bg-slate-800/90 hover:bg-slate-700 text-left border border-slate-700/80 transition-colors"
             >
-              <div className="font-semibold text-cyan-300">To&apos;liq Chiqarish</div>
-              <div className="text-[10px] text-slate-400">Barcha darvozalar 100%</div>
+              <div className="font-semibold text-cyan-300">{isUz ? "To'liq Chiqarish" : 'Full Drawdown'}</div>
+              <div className="text-[10px] text-slate-400">{isUz ? 'Barcha darvozalar 100%' : 'All gates at 100%'}</div>
             </button>
 
             {onTriggerLandslide && (
@@ -588,9 +605,9 @@ export default function DamHydraulicsDrawer({
               >
                 <div className="font-semibold text-rose-300 flex items-center gap-1">
                   <Mountain className="w-3.5 h-3.5" />
-                  Tog&apos; Ko&apos;chkisi
+                  {isUz ? "Tog' Ko'chkisi" : 'Landslide'}
                 </div>
-                <div className="text-[10px] text-rose-400/80">To&apos;g&apos;ondan oshib tushish</div>
+                <div className="text-[10px] text-rose-400/80">{isUz ? "To'g'ondan oshib tushish" : 'Trigger overtopping surge'}</div>
               </button>
             )}
           </div>

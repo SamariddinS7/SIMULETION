@@ -17,6 +17,7 @@ import {
   BotanicalSpecies,
   MORPHOLOGY_3D_CODES,
 } from './botanicalCatalog';
+import { isInsideUrbanOrCoastalInfrastructure } from './worldInfrastructure';
 
 export type VegetationSpecies =
   | 'fluffy_oak'
@@ -226,6 +227,7 @@ export function pickBiomeWoodySpecies(
 }
 
 function isClearOfSarStructures(x: number, z: number, scenario: ScenarioDefinition): boolean {
+  if (isInsideUrbanOrCoastalInfrastructure(x, z, scenario)) return false;
   const cz = macroRiverCenterZ(x, scenario.id);
   const hw = macroRiverHalfWidth(x, scenario);
   if (Math.abs(z - cz) < hw + 0.55) return false;
@@ -562,6 +564,7 @@ export function generateBasinVegetationPlan(
     if (x > coastX - 20) continue;
     if (Math.abs(x) < 115 && Math.abs(z) < 130) continue;
     if (isInsideDamClearance(x, z, scenario)) continue;
+    if (isInsideUrbanOrCoastalInfrastructure(x, z, scenario)) continue;
 
     if (sampleHydrologyWaterAt(x, z, scenario).kind !== null) continue;
     const { y, slope } = sampleExactTerrainHeightAndSlope(x, z, scenario);
@@ -589,6 +592,7 @@ export function generateBasinVegetationPlan(
     const z = -4350 + rng() * 8700;
     if (Math.abs(x) < 115 && Math.abs(z) < 130) continue;
     if (isInsideDamClearance(x, z, scenario)) continue;
+    if (isInsideUrbanOrCoastalInfrastructure(x, z, scenario)) continue;
     if (x > macroCoastlineX(z, scenario.id) - 20) continue;
     if (sampleHydrologyWaterAt(x, z, scenario).kind !== null) continue;
 
@@ -654,6 +658,7 @@ export function generateBasinVegetationPlan(
 
     if (Math.abs(x) < 115 && Math.abs(z) < 130) continue;
     if (isInsideDamClearance(x, z, scenario)) continue;
+    if (isInsideUrbanOrCoastalInfrastructure(x, z, scenario)) continue;
     if (x > macroCoastlineX(z, scenario.id) - 20) continue;
     if (mountainLakeNormalizedDist(x, z, scenario.id) < 1.06) continue;
     if (sampleHydrologyWaterAt(x, z, scenario).kind !== null) continue;
@@ -701,6 +706,7 @@ export function generateBasinVegetationPlan(
     }
 
     if (isInsideDamClearance(x, z, scenario)) continue;
+    if (isInsideUrbanOrCoastalInfrastructure(x, z, scenario)) continue;
     if (x > macroCoastlineX(z, scenario.id) - 8) continue;
     if (sampleHydrologyWaterAt(x, z, scenario).kind !== null) continue;
     const { y, slope } = sampleExactTerrainHeightAndSlope(x, z, scenario);

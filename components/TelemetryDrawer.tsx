@@ -4,7 +4,8 @@ import React from 'react';
 import { X, CheckCircle2, AlertTriangle, Navigation, Radio } from 'lucide-react';
 import BasinHeightmapMap from '@/components/BasinHeightmapMap';
 import { computeMissionMetrics } from '@/lib/sim/engine';
-import { ReplayFrame, SimulationState } from '@/lib/sim/types';
+import { UI_STRINGS } from '@/lib/i18n/ui';
+import { InteractionToolId, ReplayFrame, SimulationState, UiLanguage } from '@/lib/sim/types';
 
 interface TelemetryDrawerProps {
   open: boolean;
@@ -13,6 +14,9 @@ interface TelemetryDrawerProps {
   replayFrame: ReplayFrame | null;
   onConfirmHumanReview: () => void;
   onNavigateWorld?: (x: number, z: number) => void;
+  interactionTool?: InteractionToolId;
+  onWaterInteract?: (x: number, z: number, tool: InteractionToolId) => void;
+  uiLang?: UiLanguage;
 }
 
 export default function TelemetryDrawer({
@@ -22,7 +26,12 @@ export default function TelemetryDrawer({
   replayFrame,
   onConfirmHumanReview,
   onNavigateWorld,
+  interactionTool = 'view',
+  onWaterInteract,
+  uiLang = 'uz',
 }: TelemetryDrawerProps) {
+  const isUz = uiLang === 'uz';
+  const t = UI_STRINGS[uiLang];
   if (!open) return null;
 
   const metrics = computeMissionMetrics(sim);
@@ -50,7 +59,7 @@ export default function TelemetryDrawer({
       <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-800">
         <div>
           <h2 className="text-sm font-semibold text-slate-100">
-            Mission Telemetry &amp; Tactical Map
+            {t.telemetryTitle}
           </h2>
           <p className="text-xs text-slate-400">
             {sc.name} · {sc.crs}
@@ -71,9 +80,9 @@ export default function TelemetryDrawer({
         <section className="space-y-2">
           <div className="flex items-center justify-between text-xs text-slate-400">
             <span className="font-medium text-slate-200">
-              Topografik Hudud &amp; Taktik Xarita
+              {t.telemetryMapTitle}
             </span>
-            <span>Tog&apos; · Daryo · Okean</span>
+            <span>{uiLang === 'uz' ? "Tog' · Daryo · Okean" : 'Mountain · River · Ocean'}</span>
           </div>
           <div className="rounded-lg border border-slate-800 bg-[#07090E] p-2">
             <BasinHeightmapMap
@@ -87,6 +96,10 @@ export default function TelemetryDrawer({
               footprintCorners={footprint}
               initialMode="macro"
               onSelectWorldPoint={onNavigateWorld}
+              interactionTool={interactionTool}
+              onWaterInteract={onWaterInteract}
+              queuedSurvivors={sim.rescueQueue}
+              uiLang={uiLang}
             />
           </div>
         </section>
@@ -98,15 +111,14 @@ export default function TelemetryDrawer({
               <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
               <div className="text-xs space-y-1">
                 <p className="font-medium text-amber-200">
-                  Operator Review Required · {sim.perception.trackId}
+                  {t.telemetryReviewTitle} · {sim.perception.trackId}
                 </p>
                 <p className="text-slate-300">
-                  AI assessment:{' '}
+                  AI:{' '}
                   <span className="font-mono text-amber-300">
                     {sim.perception.behaviourLabel}
                   </span>{' '}
-                  (confidence {(sim.perception.confidence * 100).toFixed(0)}%).
-                  Verify visual cue before confirming dispatch priority.
+                  ({(sim.perception.confidence * 100).toFixed(0)}%).
                 </p>
               </div>
             </div>
@@ -115,56 +127,68 @@ export default function TelemetryDrawer({
               onClick={onConfirmHumanReview}
               className="w-full py-1.5 px-3 text-xs font-medium rounded-md bg-amber-500 text-slate-950 hover:bg-amber-400 transition-colors"
             >
-              Confirm Operator Target Verification
+              {t.telemetryConfirmBtn}
             </button>
           </div>
         )}
         {sim.operatorReviewed && (
           <div className="px-3.5 py-2 rounded-lg border border-emerald-500/30 bg-emerald-950/20 flex items-center gap-2 text-xs text-emerald-300">
             <CheckCircle2 className="w-4 h-4 shrink-0" />
-            <span>Operator verified target track for autonomous USV approach.</span>
+            <span>
+              {isUz
+                ? 'Operator USV avtonom yaqinlashishi uchun nishonni tasdiqladi.'
+                : 'Operator verified target track for autonomous USV approach.'}
+            </span>
           </div>
         )}
 
         {/* Quantitative Metrics Grid */}
         <section className="space-y-2">
           <h3 className="text-xs font-medium text-slate-300">
-            Measured Performance Metrics
+            {isUz ? "O'lchangan Samaradorlik Ko'rsatkichlari" : 'Measured Performance Metrics'}
           </h3>
           <div className="grid grid-cols-2 gap-2.5">
             <MetricCard
-              label="Mean Geo Error"
+              label={isUz ? "O'rtacha geo xatolik" : 'Mean Geo Error'}
               value={
                 sim.geoErrorSamples.length > 0
                   ? `${metrics.meanGeolocationErrorM.toFixed(2)} m`
                   : '—'
               }
-              sub={`R95 coverage ${metrics.uncertaintyCoveragePct}%`}
+              sub={`R95 ${isUz ? 'qamrov' : 'coverage'} ${metrics.uncertaintyCoveragePct}%`}
             />
             <MetricCard
-              label="Track Continuity"
+              label={isUz ? 'Kuzatuv uzluksizligi' : 'Track Continuity'}
               value={`${metrics.trackContinuityPct}%`}
-              sub={`ID switches: ${metrics.identitySwitches}`}
+              sub={`${isUz ? 'ID almashishi' : 'ID switches'}: ${metrics.identitySwitches}`}
             />
             <MetricCard
-              label="USV Navigation"
+              label={isUz ? 'USV navigatsiyasi' : 'USV Navigation'}
               value={`${sim.usv.speedMps.toFixed(1)} m/s`}
-              sub={`Collisions: ${metrics.usvCollisionCount} · XTE ${metrics.usvCrossTrackErrorM.toFixed(1)}m`}
+              sub={`${isUz ? "To'qnashuv" : 'Collisions'}: ${metrics.usvCollisionCount} · XTE ${metrics.usvCrossTrackErrorM.toFixed(1)}m`}
             />
             <MetricCard
-              label="UAV Search & Power"
+              label={isUz ? 'Dron qidiruvi va quvvat' : 'UAV Search & Power'}
               value={`${metrics.droneSearchCoveragePct}%`}
-              sub={`Battery: ${metrics.droneBatteryRemainingPct.toFixed(1)}%`}
+              sub={`${isUz ? 'Batareya' : 'Battery'}: ${metrics.droneBatteryRemainingPct.toFixed(1)}%`}
             />
             <MetricCard
-              label="Human State"
-              value={sim.human.behaviourState.replace('_', ' ')}
-              sub={`Fatigue: ${Math.round(sim.human.fatigue * 100)}% · Vis ${Math.round(sim.human.visibility * 100)}%`}
+              label={isUz ? 'Odam holati' : 'Human State'}
+              value={t.humanStateLabels[sim.human.behaviourState] ?? sim.human.behaviourState.replace('_', ' ')}
+              sub={`${isUz ? 'Charchoq' : 'Fatigue'}: ${Math.round(sim.human.fatigue * 100)}% · Vis ${Math.round(sim.human.visibility * 100)}%`}
             />
             <MetricCard
-              label="Comms & Stale Guard"
-              value={sim.drone.commsOk ? 'Link Nominal' : 'Link Lost'}
-              sub={`Stale rejected: ${metrics.staleMessagesRejected}`}
+              label={isUz ? 'Aloqa va himoya' : 'Comms & Stale Guard'}
+              value={
+                sim.drone.commsOk
+                  ? isUz
+                    ? 'Aloqa barqaror'
+                    : 'Link Nominal'
+                  : isUz
+                    ? 'Aloqa uzildi'
+                    : 'Link Lost'
+              }
+              sub={`${isUz ? 'Rad etildi' : 'Stale rejected'}: ${metrics.staleMessagesRejected}`}
             />
           </div>
         </section>
@@ -173,7 +197,7 @@ export default function TelemetryDrawer({
         <section className="space-y-2">
           <div className="flex items-center gap-2 text-xs font-medium text-slate-300">
             <Radio className="w-3.5 h-3.5 text-cyan-400" />
-            <span>Latest Target Handoff Contract</span>
+            <span>{isUz ? 'So‘nggi nishon uzatish paketi' : 'Latest Target Handoff Contract'}</span>
           </div>
           {sim.latestReport ? (
             <pre className="p-3 rounded-lg bg-[#07090E] border border-slate-800 text-[11px] font-mono text-slate-300 overflow-x-auto leading-relaxed">
@@ -181,7 +205,9 @@ export default function TelemetryDrawer({
             </pre>
           ) : (
             <p className="p-3 rounded-lg bg-[#07090E] border border-slate-800 text-xs text-slate-500">
-              No target handoff message published yet. Launch the drone search to acquire targets.
+              {isUz
+                ? 'Hali nishon xabari yuborilmagan. Qidiruvni boshlang.'
+                : 'No target handoff message published yet. Launch the drone search to acquire targets.'}
             </p>
           )}
         </section>
@@ -190,7 +216,9 @@ export default function TelemetryDrawer({
         <section className="space-y-2">
           <div className="flex items-center gap-2 text-xs font-medium text-slate-300">
             <Navigation className="w-3.5 h-3.5 text-cyan-400" />
-            <span>Mission Timeline ({sim.events.length})</span>
+            <span>
+              {isUz ? 'Missiya voqealar jurnali' : 'Mission Timeline'} ({sim.events.length})
+            </span>
           </div>
           <div className="space-y-1.5">
             {sim.events.map((ev) => (

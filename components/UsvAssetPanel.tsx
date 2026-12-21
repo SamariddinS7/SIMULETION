@@ -21,7 +21,8 @@ import { validateGltfBinary } from '@/lib/models/gltfValidation';
 import { LibraryModelMeta, PlacedModelInstance } from '@/lib/models/placement';
 import { evaluateUsvDetectors, overallDetectorTone } from '@/lib/sim/detectors';
 import { localToGeo, sampleWaterField, sampleWindField } from '@/lib/sim/hydrology';
-import { ReplayFrame, SimulationState } from '@/lib/sim/types';
+import { UI_STRINGS } from '@/lib/i18n/ui';
+import { ReplayFrame, SimulationState, UiLanguage } from '@/lib/sim/types';
 
 interface UsvAssetPanelProps {
   open: boolean;
@@ -40,15 +41,8 @@ interface UsvAssetPanelProps {
     rotationDeg?: number;
   }) => void;
   onUploadAndUseAsUsv: (file: File, customName: string) => Promise<void>;
+  uiLang?: UiLanguage;
 }
-
-const USV_MODE_UZ: Record<string, string> = {
-  standby: 'Kutish',
-  transit: 'Yo‘nalishda',
-  obstacle_avoid: 'To‘siqni aylanish',
-  rescue_hold: 'Qutqaruv nuqtasi',
-  safe_fallback: 'Xavfsiz to‘xtash',
-};
 
 export default function UsvAssetPanel({
   open,
@@ -64,8 +58,11 @@ export default function UsvAssetPanel({
   onSelectCustomUsv,
   onUpdateCustomUsvTransform,
   onUploadAndUseAsUsv,
+  uiLang = 'uz',
 }: UsvAssetPanelProps) {
   const [thermal, setThermal] = useState(false);
+  const t = UI_STRINGS[uiLang];
+  const isUz = uiLang === 'uz';
   const [uploadError, setUploadError] = useState('');
   const [uploading, setUploading] = useState(false);
 
@@ -140,7 +137,7 @@ export default function UsvAssetPanel({
   const hz = replayFrame ? replayFrame.humanZ : sim.human.z;
   const distToTarget = sim.human.present ? Math.hypot(hx - ux, hz - uz) : null;
 
-  const detectors = evaluateUsvDetectors(sim, replayFrame);
+  const detectors = evaluateUsvDetectors(sim, replayFrame, uiLang);
   const overall = overallDetectorTone(detectors);
   const overallSt = toneStyles(overall);
 
@@ -149,7 +146,7 @@ export default function UsvAssetPanel({
 
   return (
     <aside
-      aria-label="Kema bort nazorat sektori"
+      aria-label={t.usvPanelAria}
       className="fixed top-14 right-0 bottom-0 z-30 w-full md:w-[340px] bg-[#0B0E17] border-l border-slate-800 flex flex-col overflow-hidden"
     >
       {/* Header with 3D Focus and Close */}
@@ -158,11 +155,11 @@ export default function UsvAssetPanel({
           <div className="flex items-center gap-1.5">
             <DetectorToneIcon tone={overall} />
             <h2 className="text-sm font-semibold text-slate-100 truncate">
-              Kema · {activeCustomUsv ? activeCustomUsv.modelName : sim.usv.id}
+              {t.usvPanel} · {activeCustomUsv ? activeCustomUsv.modelName : sim.usv.id}
             </h2>
           </div>
           <p className={`text-[11px] font-mono ${overallSt.badgeText}`}>
-            Holat: {toneLabel(overall)} · {USV_MODE_UZ[mode] ?? mode}
+            {toneLabel(overall)} · {t.usvModeLabels[mode] ?? mode}
           </p>
         </div>
 
@@ -170,16 +167,16 @@ export default function UsvAssetPanel({
           <button
             type="button"
             onClick={onFocus3D}
-            aria-label="Kemani 3D sahnada fokuslash"
+            aria-label={t.usvPanelAria}
             className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-medium rounded-md border border-orange-500/40 bg-orange-950/30 text-orange-200 hover:bg-orange-900/40 transition-colors"
           >
             <Crosshair className="w-3.5 h-3.5" />
-            <span>3D Fokus</span>
+            <span>{isUz ? '3D Fokus' : 'Focus 3D'}</span>
           </button>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Kema sektorini yopish"
+            aria-label={isUz ? 'Kema sektorini yopish' : 'Close USV panel'}
             className="p-1.5 rounded-lg text-slate-400 hover:text-slate-100 hover:bg-slate-800 transition-colors"
           >
             <X className="w-4 h-4" />
@@ -194,7 +191,7 @@ export default function UsvAssetPanel({
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 text-xs font-medium text-slate-200">
               <Camera className="w-3.5 h-3.5 text-orange-400" />
-              <span>Kema 3D Kamerasi</span>
+              <span>{isUz ? 'Kema 3D Kamerasi' : 'USV 3D Feed'}</span>
             </div>
             <div className="flex items-center gap-1 bg-[#07090E] p-0.5 rounded-md border border-slate-800">
               <button
@@ -206,7 +203,7 @@ export default function UsvAssetPanel({
                     : 'text-slate-400 hover:text-slate-200'
                 }`}
               >
-                Optik
+                {isUz ? 'Optik' : 'Optical'}
               </button>
               <button
                 type="button"
@@ -217,7 +214,7 @@ export default function UsvAssetPanel({
                     : 'text-slate-400 hover:text-slate-200'
                 }`}
               >
-                Termal
+                {isUz ? 'Termal' : 'Thermal'}
               </button>
             </div>
           </div>
@@ -225,20 +222,20 @@ export default function UsvAssetPanel({
           <button
             type="button"
             onClick={onFocus3D}
-            title="Asosiy 3D kamerani Kemaga yo'naltirish"
+            title={isUz ? "Asosiy 3D kamerani Kemaga yo'naltirish" : 'Focus main 3D camera on USV'}
             className="relative w-full aspect-video rounded-lg overflow-hidden border border-slate-800 bg-[#07090E] block text-left"
           >
             <canvas
               ref={handleCanvasRef}
               width={288}
               height={162}
-              aria-label="Kema tumshug'i jonli 3D kamera tasviri"
+              aria-label={isUz ? "Kema tumshug'i jonli 3D kamera tasviri" : 'USV bow live 3D camera feed'}
               className="w-full h-full block"
             />
             <div className="px-2.5 py-1 bg-[#07090E]/90 border-t border-slate-800/80 flex items-center justify-between text-[10px] font-mono tabular-nums text-slate-300">
-              <span>{thermal ? 'FLIR TERMAL' : 'TUMSHUQ RGB'} · FOV 64°</span>
+              <span>{thermal ? (isUz ? 'FLIR TERMAL' : 'FLIR THERMAL') : (isUz ? 'TUMSHUQ RGB' : 'BOW RGB')} · FOV 64°</span>
               <span>
-                {distToTarget !== null ? `Nishon: ${distToTarget.toFixed(1)} m` : 'Kutish'}
+                {distToTarget !== null ? `${isUz ? 'Nishon' : 'Target'}: ${distToTarget.toFixed(1)} m` : (isUz ? 'Kutish' : 'Standby')}
               </span>
             </div>
           </button>
@@ -249,19 +246,19 @@ export default function UsvAssetPanel({
           <div className="flex items-center justify-between gap-2 text-xs">
             <span className="inline-flex items-center gap-1.5 font-medium text-slate-200">
               <Box className="w-3.5 h-3.5 text-orange-400" />
-              <span>Kema 3D Modeli</span>
+              <span>{isUz ? 'Kema 3D Modeli' : 'USV 3D Model'}</span>
             </span>
             <span
               data-testid="active-usv-model-label"
               className="text-[10px] font-mono text-orange-300 truncate max-w-[140px]"
             >
-              {activeCustomUsv ? activeCustomUsv.modelName : 'Standart Katamaran'}
+              {activeCustomUsv ? activeCustomUsv.modelName : (isUz ? 'Standart Katamaran' : 'Default Catamaran')}
             </span>
           </div>
 
           <div className="flex items-center gap-1.5">
             <select
-              aria-label="USV uchun 3D model tanlash"
+              aria-label={isUz ? 'USV uchun 3D model tanlash' : 'Select custom 3D USV model'}
               data-testid="usv-model-select"
               value={activeCustomUsv?.modelId ?? ''}
               onChange={(e) => {
@@ -275,7 +272,7 @@ export default function UsvAssetPanel({
               }}
               className="flex-1 px-2 py-1.5 text-[11px] rounded-md bg-slate-900 border border-slate-700 text-slate-100 focus:outline-none focus:border-orange-400"
             >
-              <option value="">Standart USV Katamaran</option>
+              <option value="">{isUz ? 'Standart USV Katamaran' : 'Default USV Catamaran'}</option>
               {libraryModels.map((m) => (
                 <option key={m.id} value={m.id}>
                   {m.name} ({m.fileName})
@@ -305,7 +302,7 @@ export default function UsvAssetPanel({
           {activeCustomUsv && (
             <div className="space-y-2 pt-1.5 border-t border-slate-800/80">
               <div className="flex items-center justify-between gap-1">
-                <span className="text-[10px] font-mono text-slate-400">Burilish:</span>
+                <span className="text-[10px] font-mono text-slate-400">{isUz ? 'Burilish:' : 'Rotation:'}</span>
                 <div className="flex items-center gap-1">
                   {[0, 90, 180, 270].map((deg) => (
                     <button
@@ -325,9 +322,9 @@ export default function UsvAssetPanel({
               </div>
 
               <div className="flex items-center gap-2 text-[10px] font-mono text-slate-400">
-                <span>Masshtab:</span>
+                <span>{isUz ? 'Masshtab:' : 'Scale:'}</span>
                 <input
-                  aria-label="Maxsus USV masshtabi"
+                  aria-label={isUz ? 'Maxsus USV masshtabi' : 'Custom USV scale'}
                   type="range"
                   min="0.5"
                   max="2.5"
@@ -352,7 +349,7 @@ export default function UsvAssetPanel({
                 className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-md border border-slate-700 bg-slate-900 hover:bg-slate-800 text-[11px] text-slate-300 transition-colors"
               >
                 <RotateCcw className="w-3 h-3" />
-                <span>Standart USV ga qaytarish</span>
+                <span>{isUz ? 'Standart USV ga qaytarish' : 'Restore Default USV'}</span>
               </button>
             </div>
           )}
@@ -363,7 +360,7 @@ export default function UsvAssetPanel({
           <div className="flex items-center justify-between text-xs">
             <span className="inline-flex items-center gap-1.5 font-medium text-slate-200">
               <BatteryCharging className="w-3.5 h-3.5 text-orange-400" />
-              <span>Quvvat va Dvigatel</span>
+              <span>{isUz ? 'Quvvat va Dvigatel' : 'Power & Propulsion'}</span>
             </span>
             <span className="font-mono tabular-nums text-slate-100 font-semibold">
               {battery.toFixed(1)}% · {powerW} W
@@ -376,8 +373,8 @@ export default function UsvAssetPanel({
             />
           </div>
           <div className="flex items-center justify-between text-[11px] font-mono tabular-nums text-slate-400">
-            <span>Gaz (Throttle): {Math.round(throttle * 100)}%</span>
-            <span>Rul: {(rudderRad * (180 / Math.PI)).toFixed(0)}°</span>
+            <span>{isUz ? 'Gaz' : 'Throttle'}: {Math.round(throttle * 100)}%</span>
+            <span>{isUz ? 'Rul' : 'Rudder'}: {(rudderRad * (180 / Math.PI)).toFixed(0)}°</span>
           </div>
         </section>
 
@@ -385,31 +382,31 @@ export default function UsvAssetPanel({
         <section className="space-y-2">
           <div className="flex items-center gap-1.5 text-xs font-medium text-slate-200">
             <Anchor className="w-3.5 h-3.5 text-orange-400" />
-            <span>Joylashuv va Gidrodinamika</span>
+            <span>{isUz ? 'Joylashuv va Gidrodinamika' : 'Position & Hydrodynamics'}</span>
           </div>
           <div className="grid grid-cols-2 gap-2">
-            <ParamBox label="WGS-84 Kenglik" value={`${geo.lat.toFixed(5)}°`} />
-            <ParamBox label="WGS-84 Uzunlik" value={`${geo.lng.toFixed(5)}°`} />
+            <ParamBox label={isUz ? 'WGS-84 Kenglik' : 'WGS-84 Latitude'} value={`${geo.lat.toFixed(5)}°`} />
+            <ParamBox label={isUz ? 'WGS-84 Uzunlik' : 'WGS-84 Longitude'} value={`${geo.lng.toFixed(5)}°`} />
             <ParamBox
               label="ENU (X / Z)"
               value={`${ux.toFixed(1)} / ${uz.toFixed(1)} m`}
             />
-            <ParamBox label="Kema tezligi" value={`${uSpeed.toFixed(1)} m/s`} />
-            <ParamBox label="Yo‘nalish" value={`${headingDeg.toFixed(0)}°`} />
+            <ParamBox label={isUz ? 'Kema tezligi' : 'Vessel Speed'} value={`${uSpeed.toFixed(1)} m/s`} />
+            <ParamBox label={isUz ? 'Yo‘nalish' : 'Heading'} value={`${headingDeg.toFixed(0)}°`} />
             <ParamBox
-              label="Oqim / Chuqurlik"
+              label={isUz ? 'Oqim / Chuqurlik' : 'Current / Depth'}
               value={`${waterSample.speedMps.toFixed(1)} m/s · ${waterSample.depthM.toFixed(1)}m`}
             />
             <ParamBox
-              label="Shamol / Turbulentlik"
+              label={isUz ? 'Shamol / Turbulentlik' : 'Wind / Turbulence'}
               value={`${windSample.speedMps.toFixed(1)} m/s · ${Math.round(windSample.turbulence * 100)}%`}
             />
             <ParamBox
-              label="To‘siq masofasi"
-              value={clearance > 40 ? 'Ochiq (>40m)' : `${clearance.toFixed(1)} m`}
+              label={isUz ? 'To‘siq masofasi' : 'Clearance'}
+              value={clearance > 40 ? (isUz ? 'Ochiq (>40m)' : 'Clear (>40m)') : `${clearance.toFixed(1)} m`}
             />
             <ParamBox
-              label="XTE / To‘qnashuv"
+              label={isUz ? 'XTE / To‘qnashuv' : 'XTE / Collisions'}
               value={`${sim.usv.crossTrackErrorM.toFixed(1)}m · ${sim.usv.collisionCount}`}
             />
           </div>
@@ -419,7 +416,7 @@ export default function UsvAssetPanel({
         <section className="space-y-2">
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium text-slate-200">
-              Vaziyat Detektorlari
+              {isUz ? 'Vaziyat Detektorlari' : 'Situation Detectors'}
             </span>
             {sim.human.present && (
               <button
@@ -428,11 +425,11 @@ export default function UsvAssetPanel({
                 className="inline-flex items-center gap-1 text-[11px] font-medium text-amber-300 hover:text-amber-200"
               >
                 <Eye className="w-3 h-3" />
-                <span>Nishonga fokus</span>
+                <span>{isUz ? 'Nishonga fokus' : 'Focus Target'}</span>
               </button>
             )}
           </div>
-          <SituationDetectorList items={detectors} />
+          <SituationDetectorList items={detectors} uiLang={uiLang} />
         </section>
       </div>
     </aside>

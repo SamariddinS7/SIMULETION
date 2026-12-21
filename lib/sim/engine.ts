@@ -5,6 +5,7 @@ import {
   macroRiverHalfWidth,
   macroTerrainHeightAt,
   riverCenterZ,
+  sampleWaterField,
 } from './hydrology';
 import { createInitialPerception, stepPerceptionAndGeolocation } from './perception';
 import {
@@ -16,7 +17,9 @@ import {
   stepUsv,
 } from './robotics';
 import { buildConfigurableObstacles, SCENARIOS } from './scenarios';
+import { createInitialWorldLife, stepWorldLife } from './worldLife';
 import {
+  HumanAgentState,
   HydrologicalScenarioId,
   LandslideState,
   MissionConfig,
@@ -27,6 +30,8 @@ import {
   ReplayFrame,
   ScenarioDefinition,
   SimulationState,
+  WEATHER_PRESETS,
+  WeatherPresetId,
 } from './types';
 
 function makeEvent(
@@ -88,6 +93,7 @@ export function createInitialSimulation(config: MissionConfig): SimulationState 
   const reservoirUsv = createReservoirUsvState(scenario);
   const human = createHumanAgent(config, scenario);
   const perception = createInitialPerception();
+  const worldLife = createInitialWorldLife(scenario);
   const effectiveCurrentSpeedMps = config.currentSpeedMps;
   const effectiveTurbidity = computeNaturalTurbidity(
     config.waterTurbidity,
@@ -134,6 +140,9 @@ export function createInitialSimulation(config: MissionConfig): SimulationState 
     reservoirWaveAmplitudeM: HYDROLOGICAL_SCENARIO_PRESETS.normal.waveAmplitudeM,
     effectiveCurrentSpeedMps,
     effectiveTurbidity,
+    worldLife,
+    rescueQueue: [],
+    rescuedSurvivors: [],
   };
 }
 
@@ -197,8 +206,8 @@ export function updateLiveHydrologyConfig(
   let nextScenario = state.scenario;
   if (patch.obstacleCount !== undefined) {
     const baseScenario = SCENARIOS[state.config.scenarioId];
-    const landslideAdded = state.scenario.obstacles.filter((o) =>
-      o.id.startsWith('obs-landslide-')
+    const keptDynamic = state.scenario.obstacles.filter(
+      (o) => o.id.startsWith('obs-landslide-') || o.id.startsWith('obs-user-')
     );
     const rebuilt = buildConfigurableObstacles(
       baseScenario,
@@ -207,7 +216,7 @@ export function updateLiveHydrologyConfig(
     );
     nextScenario = {
       ...state.scenario,
-      obstacles: [...rebuilt, ...landslideAdded],
+      obstacles: [...rebuilt, ...keptDynamic],
     };
   }
   const effCurrent = nextConfig.currentSpeedMps + state.landslide.surgeIntensity * 1.9;
@@ -222,6 +231,375 @@ export function updateLiveHydrologyConfig(
     scenario: nextScenario,
     effectiveCurrentSpeedMps: effCurrent,
     effectiveTurbidity: effTurbidity,
+  };
+}
+
+export function applyWeatherPreset(
+  state: SimulationState,
+  presetId: WeatherPresetId
+): SimulationState {
+  const preset = WEATHER_PRESETS[presetId];
+  const nextConfig: MissionConfig = {
+    ...state.config,
+    windSpeedMps: preset.windSpeedMps,
+    waterTurbidity: preset.waterTurbidity,
+    sunGlare: preset.sunGlare,
+  };
+  const effTurbidity = computeNaturalTurbidity(
+    nextConfig.waterTurbidity,
+    state.effectiveCurrentSpeedMps,
+    state.landslide.surgeIntensity
+  );
+  return {
+    ...state,
+    config: nextConfig,
+    effectiveTurbidity: effTurbidity,
+    events: [
+      makeEvent(
+        state.timeS,
+        'SYSTEM',
+        presetId === 'storm' ? 'warning' : 'info',
+        `Weather preset: ${presetId.toUpperCase()}`,
+        `Wind ${preset.windSpeedMps.toFixed(1)} m/s, turbidity ${Math.round(preset.waterTurbidity * 100)}%.`
+      ),
+      ...state.events,
+    ].slice(0, 60),
+  };
+}
+
+export function addObstacleAt(
+  state: SimulationState,
+  x: number,
+  z: number,
+  kind: 'debris' | 'rock' = 'debris'
+): { state: SimulationState; added: boolean } {
+  const water = sampleWaterField(
+    x,
+    z,
+    state.config,
+    state.scenario,
+    state.timeS,
+    state.landslide.floodWaterRiseM
+  );
+  if (water.depthM < 0.25) return { state, added: false };
+
+  const maxObstacles = 24;
+  if (state.scenario.obstacles.length >= maxObstacles) return { state, added: false };
+
+  const tooCloseToUsv = Math.hypot(state.usv.x - x, state.usv.z - z) < 3.5;
+  const tooCloseToHuman =
+    state.human.present && Math.hypot(state.human.x - x, state.human.z - z) < 3.0;
+  if (tooCloseToUsv || tooCloseToHuman) return { state, added: false };
+
+  const radius = kind === 'rock' ? 2.1 : 1.7;
+  const newObs = {
+    id: `obs-user-${Math.round(state.timeS * 100)}-${state.scenario.obstacles.length + 1}`,
+    label: kind === 'rock' ? 'Dropped Rock' : 'Dropped Debris',
+    kind,
+    x: Number(x.toFixed(2)),
+    z: Number(z.toFixed(2)),
+    radius,
+    height: kind === 'rock' ? 1.5 : 0.85,
+  };
+
+  return {
+    added: true,
+    state: {
+      ...state,
+      scenario: {
+        ...state.scenario,
+        obstacles: [...state.scenario.obstacles, newObs],
+      },
+      events: [
+        makeEvent(
+          state.timeS,
+          'SYSTEM',
+          'warning',
+          kind === 'rock' ? 'Dropped river rock hazard' : 'Dropped floating debris hazard',
+          `Added at (${newObs.x.toFixed(1)}m, ${newObs.z.toFixed(1)}m). USV re-routing.`
+        ),
+        ...state.events,
+      ].slice(0, 60),
+    },
+  };
+}
+
+export function placeSurvivorAt(
+  state: SimulationState,
+  x: number,
+  z: number
+): { state: SimulationState; placed: boolean } {
+  const water = sampleWaterField(
+    x,
+    z,
+    state.config,
+    state.scenario,
+    state.timeS,
+    state.landslide.floodWaterRiseM
+  );
+  if (water.depthM < 0.25) return { state, placed: false };
+
+  const nextHuman = {
+    ...state.human,
+    present: true,
+    x: Number(x.toFixed(2)),
+    y: water.surfaceHeightM,
+    z: Number(z.toFixed(2)),
+    vx: 0,
+    vz: 0,
+    behaviourState: 'distress' as const,
+    fatigue: Math.min(state.human.fatigue, 0.35),
+    inRescueRangeS: 0,
+  };
+  const nextPhase =
+    state.phase === 'rescue_complete' || state.phase === 'rescue_approach'
+      ? 'aerial_search'
+      : state.phase;
+
+  return {
+    placed: true,
+    state: {
+      ...state,
+      phase: nextPhase,
+      human: nextHuman,
+      usv: {
+        ...state.usv,
+        mode: state.usv.mode === 'rescue_hold' ? 'transit' : state.usv.mode,
+      },
+      events: [
+        makeEvent(
+          state.timeS,
+          'SYSTEM',
+          'alert',
+          'Survivor relocated',
+          `Moved to (${nextHuman.x.toFixed(1)}m, ${nextHuman.z.toFixed(1)}m). Re-acquiring target.`
+        ),
+        ...state.events,
+      ].slice(0, 60),
+    },
+  };
+}
+
+/** Computes triage urgency score (higher = rescue sooner). */
+export function computeSurvivorTriageScore(h: HumanAgentState): number {
+  let stateBonus = 0;
+  if (h.behaviourState === 'submerged') stateBonus = 4.0;
+  else if (h.behaviourState === 'partial_submersion') stateBonus = 3.0;
+  else if (h.behaviourState === 'distress') stateBonus = 2.0;
+  else if (h.behaviourState === 'passive_floating') stateBonus = 1.4;
+  else if (h.behaviourState === 'fatigue') stateBonus = 0.8;
+  return Number((stateBonus + h.fatigue * 2.2 + h.submersionTimerS * 0.25).toFixed(2));
+}
+
+export function getSurvivorTriageTier(h: HumanAgentState): 'critical' | 'high' | 'moderate' {
+  const score = computeSurvivorTriageScore(h);
+  if (score >= 3.0) return 'critical';
+  if (score >= 1.8) return 'high';
+  return 'moderate';
+}
+
+export function addSurvivorToQueueAt(
+  state: SimulationState,
+  x: number,
+  z: number,
+  labelOverride?: string
+): { state: SimulationState; added: boolean; assignedPrimary: boolean } {
+  const water = sampleWaterField(
+    x,
+    z,
+    state.config,
+    state.scenario,
+    state.timeS,
+    state.landslide.floodWaterRiseM
+  );
+  if (water.depthM < 0.25) return { state, added: false, assignedPrimary: false };
+
+  // If primary target is absent or already rescued, place immediately as primary
+  if (!state.human.present || state.human.behaviourState === 'rescued') {
+    const res = placeSurvivorAt(state, x, z);
+    return { state: res.state, added: res.placed, assignedPrimary: res.placed };
+  }
+
+  const maxQueue = 8;
+  if (state.rescueQueue.length >= maxQueue) {
+    return { state, added: false, assignedPrimary: false };
+  }
+
+  const seq =
+    state.rescuedSurvivors.length + state.rescueQueue.length + 2;
+  const newSurvivor: HumanAgentState = {
+    id: `human-q-${Math.round(state.timeS * 100)}-${seq}`,
+    label: labelOverride ?? `SAR-${String(seq).padStart(2, '0')}`,
+    present: true,
+    x: Number(x.toFixed(2)),
+    y: water.surfaceHeightM,
+    z: Number(z.toFixed(2)),
+    vx: 0,
+    vz: 0,
+    headingRad: 0,
+    behaviourState: seq % 3 === 0 ? 'partial_submersion' : 'distress',
+    fatigue: Number(Math.min(0.85, 0.28 + (seq % 4) * 0.14).toFixed(2)),
+    swimmingCapacity: Math.max(0.25, 0.8 - (seq % 3) * 0.15),
+    buoyancyOffset: 0,
+    timeInWaterS: 0,
+    visibility: 0.92,
+    submersionTimerS: 0,
+    strokePhase: seq * 1.1,
+  };
+
+  const nextQueue = [...state.rescueQueue, newSurvivor].sort(
+    (a, b) => computeSurvivorTriageScore(b) - computeSurvivorTriageScore(a)
+  );
+
+  return {
+    added: true,
+    assignedPrimary: false,
+    state: {
+      ...state,
+      rescueQueue: nextQueue,
+      events: [
+        makeEvent(
+          state.timeS,
+          'SYSTEM',
+          'alert',
+          `Survivor queued (${newSurvivor.label})`,
+          `Added at (${newSurvivor.x.toFixed(1)}m, ${newSurvivor.z.toFixed(1)}m). Queue size: ${nextQueue.length}.`
+        ),
+        ...state.events,
+      ].slice(0, 60),
+    },
+  };
+}
+
+export function spawnDemoRescueWave(state: SimulationState): SimulationState {
+  const spots: Array<{ x: number; z: number; label: string }> = [
+    { x: state.usv.x + 28, z: riverCenterZ(state.usv.x + 28, state.scenario.id) - 2.5, label: 'SAR-02' },
+    { x: state.usv.x + 54, z: riverCenterZ(state.usv.x + 54, state.scenario.id) + 3.0, label: 'SAR-03' },
+    { x: state.usv.x + 78, z: riverCenterZ(state.usv.x + 78, state.scenario.id) - 1.5, label: 'SAR-04' },
+  ];
+  let curr = state;
+  for (const s of spots) {
+    const res = addSurvivorToQueueAt(curr, s.x, s.z, s.label);
+    curr = res.state;
+  }
+  return curr;
+}
+
+export function promoteQueuedSurvivor(
+  state: SimulationState,
+  survivorId: string
+): SimulationState {
+  const idx = state.rescueQueue.findIndex((h) => h.id === survivorId);
+  if (idx === -1) return state;
+  const target = state.rescueQueue[idx];
+  const remaining = state.rescueQueue.filter((h) => h.id !== survivorId);
+  const previousActive =
+    state.human.present && state.human.behaviourState !== 'rescued'
+      ? [{ ...state.human, label: state.human.label ?? 'SAR-01' }]
+      : [];
+  const nextQueue = [...remaining, ...previousActive].sort(
+    (a, b) => computeSurvivorTriageScore(b) - computeSurvivorTriageScore(a)
+  );
+  return {
+    ...state,
+    phase: 'aerial_search',
+    human: target,
+    rescueQueue: nextQueue,
+    perception: createInitialPerception(),
+    latestReport: null,
+    usv: {
+      ...state.usv,
+      mode: state.usv.mode === 'rescue_hold' ? 'transit' : state.usv.mode,
+    },
+    events: [
+      makeEvent(
+        state.timeS,
+        'COORDINATOR',
+        'alert',
+        `Priority switched → ${target.label ?? target.id}`,
+        `Re-targeting drone & USV to (${target.x.toFixed(1)}m, ${target.z.toFixed(1)}m).`
+      ),
+      ...state.events,
+    ].slice(0, 60),
+  };
+}
+
+export function removeQueuedSurvivor(
+  state: SimulationState,
+  survivorId: string
+): SimulationState {
+  const nextQueue = state.rescueQueue.filter((h) => h.id !== survivorId);
+  if (nextQueue.length === state.rescueQueue.length) return state;
+  return {
+    ...state,
+    rescueQueue: nextQueue,
+  };
+}
+
+export function removeObstacleById(
+  state: SimulationState,
+  obstacleId: string
+): SimulationState {
+  const target = state.scenario.obstacles.find((o) => o.id === obstacleId);
+  if (!target) return state;
+  return {
+    ...state,
+    scenario: {
+      ...state.scenario,
+      obstacles: state.scenario.obstacles.filter((o) => o.id !== obstacleId),
+    },
+    events: [
+      makeEvent(
+        state.timeS,
+        'SYSTEM',
+        'info',
+        'Hazard removed',
+        `${target.label} cleared from (${target.x.toFixed(1)}m, ${target.z.toFixed(1)}m).`
+      ),
+      ...state.events,
+    ].slice(0, 60),
+  };
+}
+
+export function undoLastUserObstacle(state: SimulationState): {
+  state: SimulationState;
+  removed: boolean;
+} {
+  for (let i = state.scenario.obstacles.length - 1; i >= 0; i--) {
+    const obs = state.scenario.obstacles[i];
+    if (obs.id.startsWith('obs-user-')) {
+      return { removed: true, state: removeObstacleById(state, obs.id) };
+    }
+  }
+  return { removed: false, state };
+}
+
+export function clearUserObstacles(state: SimulationState): {
+  state: SimulationState;
+  removedCount: number;
+} {
+  const kept = state.scenario.obstacles.filter((o) => !o.id.startsWith('obs-user-'));
+  const removedCount = state.scenario.obstacles.length - kept.length;
+  if (removedCount === 0) return { state, removedCount: 0 };
+  return {
+    removedCount,
+    state: {
+      ...state,
+      scenario: {
+        ...state.scenario,
+        obstacles: kept,
+      },
+      events: [
+        makeEvent(
+          state.timeS,
+          'SYSTEM',
+          'info',
+          `Cleared ${removedCount} dropped hazard${removedCount > 1 ? 's' : ''}`,
+          'Scenario base obstacles remain active.'
+        ),
+        ...state.events,
+      ].slice(0, 60),
+    },
   };
 }
 
@@ -563,6 +941,28 @@ function stepSimulationSingle(
     reservoirWaveAmplitudeM
   );
 
+  const nextWorldLife = stepWorldLife(
+    state.worldLife,
+    activeScenario,
+    effectiveConfig,
+    nextTimeS,
+    dt,
+    landslide.floodWaterRiseM,
+    landslide.active,
+    state.hydrologicalMode
+  );
+  if (!state.worldLife.evacuationActive && nextWorldLife.evacuationActive) {
+    events.unshift(
+      makeEvent(
+        nextTimeS,
+        'SYSTEM',
+        'warning',
+        'Sohil va Shahar Evakuatsiyasi Faollashdi',
+        'Toshqin xavfi sababli sohil turistlari tepalikka ko‘chmoqda va kurort transporti tezlashdi.'
+      )
+    );
+  }
+
   if (usvStep.rejectedStale) {
     events.unshift(
       makeEvent(
@@ -600,6 +1000,33 @@ function stepSimulationSingle(
     phase = 'target_acquired';
   }
 
+  // 4b. Step queued survivors so they drift & accrue fatigue while awaiting triage
+  let nextRescueQueue = state.rescueQueue;
+  let nextRescuedSurvivors = state.rescuedSurvivors;
+  let nextActiveHuman = humanStep.human;
+  let nextPerception = percStep.perception;
+  let nextLatestReport = latestReport;
+  let nextUsv = usvStep.usv;
+  let keepRunning = state.running;
+
+  if (nextRescueQueue.length > 0) {
+    nextRescueQueue = nextRescueQueue
+      .map((qHuman) => {
+        const qs = stepHumanAgent(
+          qHuman,
+          effectiveConfig,
+          activeScenario,
+          { x: -99999, z: -99999 },
+          dt,
+          nextTimeS,
+          state.rngState,
+          landslide.floodWaterRiseM
+        );
+        return { ...qs.human, label: qHuman.label };
+      })
+      .sort((a, b) => computeSurvivorTriageScore(b) - computeSurvivorTriageScore(a));
+  }
+
   if (phase === 'rescue_complete' && state.phase !== 'rescue_complete') {
     events.unshift(
       makeEvent(
@@ -607,9 +1034,36 @@ function stepSimulationSingle(
         'USV',
         'success',
         'Simulated Rescue Interaction Complete',
-        `USV reached target region in ${nextTimeS.toFixed(1)}s with ${usvStep.usv.collisionCount} collisions.`
+        `USV reached ${humanStep.human.label ?? 'target'} in ${nextTimeS.toFixed(1)}s with ${usvStep.usv.collisionCount} collisions.`
       )
     );
+    if (nextRescueQueue.length > 0) {
+      const [promoted, ...rest] = nextRescueQueue;
+      nextRescuedSurvivors = [...nextRescuedSurvivors, { ...humanStep.human, label: humanStep.human.label ?? 'SAR-01' }];
+      nextRescueQueue = rest;
+      nextActiveHuman = promoted;
+      nextPerception = createInitialPerception();
+      nextLatestReport = null;
+      nextUsv = {
+        ...nextUsv,
+        mode: 'transit',
+      };
+      phase = 'aerial_search';
+      keepRunning = true;
+      events.unshift(
+        makeEvent(
+          nextTimeS,
+          'COORDINATOR',
+          'alert',
+          `Next survivor queued → ${promoted.label ?? promoted.id}`,
+          `${rest.length} more awaiting rescue. Re-dispatching drone & USV.`
+        )
+      );
+    } else {
+      keepRunning = false;
+    }
+  } else if (phase === 'rescue_complete') {
+    keepRunning = false;
   }
 
   // Record geo error & detection metrics
@@ -670,14 +1124,14 @@ function stepSimulationSingle(
     scenario: activeScenario,
     timeS: nextTimeS,
     rngState: percStep.rngState,
-    running: phase === 'rescue_complete' ? false : state.running,
+    running: keepRunning,
     phase,
     drone: nextDrone,
-    usv: usvStep.usv,
+    usv: nextUsv,
     reservoirUsv: nextReservoirUsv,
-    human: humanStep.human,
-    perception: percStep.perception,
-    latestReport,
+    human: nextActiveHuman,
+    perception: nextPerception,
+    latestReport: nextLatestReport,
     events: events.slice(0, 60),
     replayFrames,
     geoErrorSamples,
@@ -698,6 +1152,9 @@ function stepSimulationSingle(
     reservoirWaveAmplitudeM,
     effectiveCurrentSpeedMps,
     effectiveTurbidity,
+    worldLife: nextWorldLife,
+    rescueQueue: nextRescueQueue,
+    rescuedSurvivors: nextRescuedSurvivors,
   };
 }
 

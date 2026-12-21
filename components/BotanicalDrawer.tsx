@@ -17,13 +17,14 @@ import {
 } from 'lucide-react';
 import { BOTANICAL_SPECIES_CATALOG } from '@/lib/sim/botanicalCatalog';
 import { generateBasinVegetationPlan } from '@/lib/sim/vegetation';
-import { ScenarioDefinition } from '@/lib/sim/types';
+import { ScenarioDefinition, UiLanguage } from '@/lib/sim/types';
 
 interface BotanicalDrawerProps {
   open: boolean;
   onClose: () => void;
   windSpeedMps: number;
   scenario: ScenarioDefinition;
+  uiLang?: UiLanguage;
 }
 
 const GITHUB_TECH_REPOS = [
@@ -102,7 +103,9 @@ export default function BotanicalDrawer({
   onClose,
   windSpeedMps,
   scenario,
+  uiLang = 'uz',
 }: BotanicalDrawerProps) {
+  const isUz = uiLang === 'uz';
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedZone, setSelectedZone] = useState('all');
   const [activeTab, setActiveTab] = useState<'catalog' | 'tech_stack' | 'physics'>('catalog');
@@ -138,8 +141,8 @@ export default function BotanicalDrawer({
 
   return (
     <aside
-      aria-label="Botanika va Fizik Ekotizim"
-      className="fixed inset-y-0 right-0 z-40 w-full sm:w-[480px] bg-[#0A0D14]/98 border-l border-slate-800 text-slate-100 flex flex-col shadow-2xl backdrop-blur-xl animate-in slide-in-from-right duration-200"
+      aria-label={isUz ? 'Botanika va Fizik Ekotizim' : 'Botanical & Physics Ecosystem'}
+      className="fixed inset-y-0 right-0 z-40 w-full sm:w-[480px] bg-[#0A0D14]/98 border-l border-slate-800 text-slate-100 flex flex-col shadow-2xl animate-in slide-in-from-right duration-200"
     >
       {/* Header */}
       <header className="p-4 border-b border-slate-800/80 flex items-center justify-between shrink-0 bg-[#07090E]/80">
@@ -149,20 +152,22 @@ export default function BotanicalDrawer({
           </div>
           <div>
             <h2 className="text-sm font-semibold text-slate-100 flex items-center gap-2">
-              <span>Botanika & Fizika Ekotizimi</span>
+              <span>{isUz ? 'Botanika & Fizika Ekotizimi' : 'Botanical & Physics Ecosystem'}</span>
               <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-mono">
-                80 Tur
+                {isUz ? '80 Tur' : '80 Spp'}
               </span>
             </h2>
             <p className="text-[11px] text-slate-400">
-              13×8.8 km watershed · Havo bosimi, iqlim zonalari va barg fizikasi
+              {isUz
+                ? '13×8.8 km watershed · Havo bosimi, iqlim zonalari va barg fizikasi'
+                : '13×8.8 km watershed · Barometric pressure, climate zones & leaf optics'}
             </p>
           </div>
         </div>
         <button
           type="button"
           onClick={onClose}
-          aria-label="Yopish"
+          aria-label={isUz ? 'Yopish' : 'Close'}
           className="p-1.5 rounded-lg text-slate-400 hover:text-slate-100 hover:bg-slate-800/80 transition-colors"
         >
           <X className="w-4 h-4" />
@@ -180,7 +185,7 @@ export default function BotanicalDrawer({
               : 'border-transparent text-slate-400 hover:text-slate-200'
           }`}
         >
-          80 Botanik Turlar ({filteredSpecies.length})
+          {isUz ? '80 Botanik Turlar' : '80 Species'} ({filteredSpecies.length})
         </button>
         <button
           type="button"
@@ -191,7 +196,7 @@ export default function BotanicalDrawer({
               : 'border-transparent text-slate-400 hover:text-slate-200'
           }`}
         >
-          GitHub Repolar (8+)
+          {isUz ? 'GitHub Repolar (8+)' : 'GitHub Stack (8+)'}
         </button>
         <button
           type="button"
@@ -202,7 +207,7 @@ export default function BotanicalDrawer({
               : 'border-transparent text-slate-400 hover:text-slate-200'
           }`}
         >
-          Fizik Aloqa & Nur
+          {isUz ? 'Fizik Aloqa & Nur' : 'Physics & Optics'}
         </button>
       </div>
 
@@ -217,7 +222,11 @@ export default function BotanicalDrawer({
                 type="text"
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
-                placeholder="Daraxt nomi yoki lotincha nomini qidiring (masalan, Quercus, Bamboo)..."
+                placeholder={
+                  isUz
+                    ? 'Daraxt nomi yoki lotincha nomini qidiring (masalan, Quercus, Bamboo)...'
+                    : 'Search species or Latin name (e.g. Quercus, Bamboo)...'
+                }
                 className="w-full pl-8 pr-3 py-1.5 text-xs bg-slate-900/90 border border-slate-800 rounded-lg text-slate-100 placeholder-slate-500 focus:outline-none focus:border-emerald-500/60"
               />
             </div>
@@ -244,24 +253,26 @@ export default function BotanicalDrawer({
             <div className="px-3 pt-2.5 pb-1 shrink-0">
               <div className="p-2.5 rounded-lg bg-emerald-950/25 border border-emerald-500/30 text-[11px] space-y-1.5">
                 <div className="flex items-center justify-between font-medium text-emerald-200">
-                  <span>3D Simulyatsiyada Faol Turlar:</span>
+                  <span>{isUz ? '3D Simulyatsiyada Faol Turlar:' : 'Active Species in 3D Scene:'}</span>
                   <span className="font-mono text-emerald-300 font-semibold">
-                    {vegSummary.distinctSpeciesCount} / {BOTANICAL_SPECIES_CATALOG.length} tur ·{' '}
-                    {(vegSummary.treesAndShrubsTotal + vegSummary.groundFloraTotal).toLocaleString()} dona
+                    {vegSummary.distinctSpeciesCount} / {BOTANICAL_SPECIES_CATALOG.length}{' '}
+                    {isUz ? 'tur' : 'spp'} ·{' '}
+                    {(vegSummary.treesAndShrubsTotal + vegSummary.groundFloraTotal).toLocaleString()}{' '}
+                    {isUz ? 'dona' : 'total'}
                   </span>
                 </div>
                 <div className="grid grid-cols-4 gap-1.5 text-[10px] font-mono text-slate-300">
                   <div className="px-1.5 py-1 rounded bg-slate-900/70 border border-slate-800">
-                    Tropik: <strong className="text-amber-300">{(vegSummary.climateBreakdown.tropical + vegSummary.climateBreakdown.subtropical + vegSummary.climateBreakdown.coastal).toLocaleString()}</strong>
+                    {isUz ? 'Tropik' : 'Tropical'}: <strong className="text-amber-300">{(vegSummary.climateBreakdown.tropical + vegSummary.climateBreakdown.subtropical + vegSummary.climateBreakdown.coastal).toLocaleString()}</strong>
                   </div>
                   <div className="px-1.5 py-1 rounded bg-slate-900/70 border border-slate-800">
-                    Mo&apos;tadil: <strong className="text-emerald-300">{(vegSummary.climateBreakdown.temperate + vegSummary.climateBreakdown.riparian).toLocaleString()}</strong>
+                    {isUz ? "Mo'tadil" : 'Temp'}: <strong className="text-emerald-300">{(vegSummary.climateBreakdown.temperate + vegSummary.climateBreakdown.riparian).toLocaleString()}</strong>
                   </div>
                   <div className="px-1.5 py-1 rounded bg-slate-900/70 border border-slate-800">
-                    Sovuq: <strong className="text-cyan-300">{(vegSummary.climateBreakdown.boreal + vegSummary.climateBreakdown.subalpine).toLocaleString()}</strong>
+                    {isUz ? 'Sovuq' : 'Boreal'}: <strong className="text-cyan-300">{(vegSummary.climateBreakdown.boreal + vegSummary.climateBreakdown.subalpine).toLocaleString()}</strong>
                   </div>
                   <div className="px-1.5 py-1 rounded bg-slate-900/70 border border-slate-800">
-                    Alp: <strong className="text-sky-200">{vegSummary.climateBreakdown.alpine.toLocaleString()}</strong>
+                    {isUz ? 'Alp' : 'Alpine'}: <strong className="text-sky-200">{vegSummary.climateBreakdown.alpine.toLocaleString()}</strong>
                   </div>
                 </div>
               </div>
@@ -308,30 +319,30 @@ export default function BotanicalDrawer({
 
                   <div className="grid grid-cols-3 gap-2 pt-1 border-t border-slate-800/60 text-[11px]">
                     <div>
-                      <span className="text-slate-500">Balandlik:</span>{' '}
+                      <span className="text-slate-500">{isUz ? 'Balandlik:' : 'Elev:'}</span>{' '}
                       <span className="text-slate-200 font-mono">
                         {s.minElevationM}-{s.maxElevationM}m
                       </span>
                     </div>
                     <div>
-                      <span className="text-slate-500">Bosim:</span>{' '}
+                      <span className="text-slate-500">{isUz ? 'Bosim:' : 'Press:'}</span>{' '}
                       <span className="text-cyan-300 font-mono">{pressureHpa} hPa</span>
                     </div>
                     <div>
-                      <span className="text-slate-500">Harorat:</span>{' '}
+                      <span className="text-slate-500">{isUz ? 'Harorat:' : 'Temp:'}</span>{' '}
                       <span className="text-amber-300 font-mono">~{tempC}°C</span>
                     </div>
                   </div>
 
                   <div className="flex items-center justify-between text-[10px] text-slate-400">
                     <span>
-                      Toj Uslubi:{' '}
+                      {isUz ? 'Toj Uslubi:' : 'Canopy:'}{' '}
                       <strong className="text-slate-300 font-normal">
                         {s.canopyStyle.replace('_', ' ')}
                       </strong>
                     </span>
                     <span>
-                      Maksimal Nishablik:{' '}
+                      {isUz ? 'Maksimal Nishablik:' : 'Max Slope:'}{' '}
                       <strong className="text-slate-300 font-mono">
                         {Math.round(s.maxSlope * 100)}%
                       </strong>
@@ -350,11 +361,16 @@ export default function BotanicalDrawer({
           <div className="p-3 rounded-lg bg-emerald-950/20 border border-emerald-500/30 text-emerald-200 space-y-1">
             <div className="font-semibold flex items-center gap-1.5">
               <ShieldCheck className="w-4 h-4 text-emerald-400" />
-              <span>Barcha GitHub Repolari 100% Integratsiyalashgan</span>
+              <span>
+                {isUz
+                  ? 'Barcha GitHub Repolari 100% Integratsiyalashgan'
+                  : 'All Integrated Open-Source Geometry & Physics Modules'}
+              </span>
             </div>
             <p className="text-[11px] text-emerald-300/80">
-              Ushbu simulyatsiya foydalanuvchi taqdim etgan barcha ochiq manbali algoritmlar va
-              fizik qonuniyatlar asosida ishlaydi.
+              {isUz
+                ? 'Ushbu simulyatsiya foydalanuvchi taqdim etgan barcha ochiq manbali algoritmlar va fizik qonuniyatlar asosida ishlaydi.'
+                : 'Built using procedural branching, subsurface scattering foliage, Nanites LOD instancing, and 6-DOF hydrodynamic forces.'}
             </p>
           </div>
 

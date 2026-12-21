@@ -1,4 +1,5 @@
 import type { HydrologicalScenarioId } from '../dam/physics';
+import type { WorldLifeState } from './worldLife';
 
 export type ScenarioId =
   | 'river_flood'
@@ -171,6 +172,7 @@ export interface HumanAgentState {
   visibility: number; // 0..1
   submersionTimerS: number;
   strokePhase: number;
+  label?: string;
 }
 
 export interface TargetReportMessage {
@@ -324,6 +326,9 @@ export interface SimulationState {
   reservoirWaveAmplitudeM: number;
   effectiveCurrentSpeedMps: number;
   effectiveTurbidity: number;
+  worldLife: WorldLifeState;
+  rescueQueue: HumanAgentState[];
+  rescuedSurvivors: HumanAgentState[];
 }
 
 export interface VerificationCaseResult {
@@ -334,3 +339,122 @@ export interface VerificationCaseResult {
   passed: boolean;
   limitationNote: string;
 }
+
+export type WeatherPresetId = 'clear' | 'storm' | 'fog' | 'dusk';
+export type InteractionToolId = 'view' | 'hazard' | 'survivor';
+export type UiLanguage = 'uz' | 'en';
+
+export interface WeatherPresetParams {
+  id: WeatherPresetId;
+  windSpeedMps: number;
+  waterTurbidity: number;
+  sunGlare: number;
+  horizonHex: number;
+  zenithHex: number;
+  midSkyHex: number;
+  fogDensity: number;
+  sunDir: [number, number, number];
+  sunColorHex: number;
+  sunIntensity: number;
+  hemiSkyHex: number;
+  hemiGroundHex: number;
+  hemiIntensity: number;
+  rimIntensity: number;
+  exposure: number;
+  cloudCover: number;
+  cloudDarkness: number;
+  rainIntensity: number;
+  beaconBoost: number;
+}
+
+export const WEATHER_PRESETS: Record<WeatherPresetId, WeatherPresetParams> = {
+  clear: {
+    id: 'clear',
+    windSpeedMps: 2.8,
+    waterTurbidity: 0.24,
+    sunGlare: 0.35,
+    horizonHex: 0x4c7391,
+    zenithHex: 0x12305e,
+    midSkyHex: 0x336ba3,
+    fogDensity: 0.000062,
+    sunDir: [34, 38, -26],
+    sunColorHex: 0xfff1d6,
+    sunIntensity: 2.05,
+    hemiSkyHex: 0xbbe1fa,
+    hemiGroundHex: 0x2d3a2f,
+    hemiIntensity: 0.98,
+    rimIntensity: 0.68,
+    exposure: 1.1,
+    cloudCover: 0.42,
+    cloudDarkness: 0.0,
+    rainIntensity: 0.0,
+    beaconBoost: 1.0,
+  },
+  storm: {
+    id: 'storm',
+    windSpeedMps: 10.5,
+    waterTurbidity: 0.68,
+    sunGlare: 0.1,
+    horizonHex: 0x222c38,
+    zenithHex: 0x0b1019,
+    midSkyHex: 0x18212e,
+    fogDensity: 0.00024,
+    sunDir: [20, 26, -32],
+    sunColorHex: 0xaabbd0,
+    sunIntensity: 0.85,
+    hemiSkyHex: 0x56697f,
+    hemiGroundHex: 0x18201d,
+    hemiIntensity: 0.78,
+    rimIntensity: 0.55,
+    exposure: 0.96,
+    cloudCover: 0.95,
+    cloudDarkness: 0.78,
+    rainIntensity: 1.0,
+    beaconBoost: 2.35,
+  },
+  fog: {
+    id: 'fog',
+    windSpeedMps: 1.8,
+    waterTurbidity: 0.36,
+    sunGlare: 0.12,
+    horizonHex: 0x7a8a99,
+    zenithHex: 0x46586a,
+    midSkyHex: 0x627382,
+    fogDensity: 0.00088,
+    sunDir: [28, 22, -24],
+    sunColorHex: 0xe6edf5,
+    sunIntensity: 1.05,
+    hemiSkyHex: 0xbecad4,
+    hemiGroundHex: 0x3b4440,
+    hemiIntensity: 1.08,
+    rimIntensity: 0.42,
+    exposure: 1.0,
+    cloudCover: 0.82,
+    cloudDarkness: 0.25,
+    rainIntensity: 0.0,
+    beaconBoost: 1.9,
+  },
+  dusk: {
+    id: 'dusk',
+    windSpeedMps: 3.6,
+    waterTurbidity: 0.28,
+    sunGlare: 0.82,
+    horizonHex: 0x7c4f44,
+    zenithHex: 0x0e1a36,
+    midSkyHex: 0x3a2e4d,
+    fogDensity: 0.00011,
+    sunDir: [-48, 8.5, -18],
+    sunColorHex: 0xff9b5e,
+    sunIntensity: 1.65,
+    hemiSkyHex: 0x6c6e98,
+    hemiGroundHex: 0x241d1c,
+    hemiIntensity: 0.58,
+    rimIntensity: 0.72,
+    exposure: 1.02,
+    cloudCover: 0.58,
+    cloudDarkness: 0.32,
+    rainIntensity: 0.0,
+    beaconBoost: 2.6,
+  },
+};
+

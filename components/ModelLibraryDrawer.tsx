@@ -32,6 +32,7 @@ import {
   SplitModelResult,
   splitGltfModelIntoTwoParts,
 } from '@/lib/three/modelSplitter';
+import type { UiLanguage } from '@/lib/sim/types';
 
 export interface SplitSavePayload {
   sourceModelId: string;
@@ -69,6 +70,7 @@ interface ModelLibraryDrawerProps {
   onRemovePlacedModel: (instanceId: string) => void;
   onFocusPlacedModel: (item: PlacedModelInstance) => void;
   onOpenAiChat: () => void;
+  uiLang?: UiLanguage;
 }
 
 interface ActiveSplitState {
@@ -97,7 +99,9 @@ export default function ModelLibraryDrawer({
   onRemovePlacedModel,
   onFocusPlacedModel,
   onOpenAiChat,
+  uiLang = 'uz',
 }: ModelLibraryDrawerProps) {
+  const isUz = uiLang === 'uz';
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [customName, setCustomName] = useState('');
   const [uploading, setUploading] = useState(false);
@@ -276,7 +280,7 @@ export default function ModelLibraryDrawer({
 
   return (
     <aside
-      aria-label="3D Modellar Kutubxonasi"
+      aria-label={isUz ? '3D Modellar Kutubxonasi' : '3D Model Library'}
       className="fixed top-14 right-0 bottom-0 z-30 w-full max-w-[480px] bg-[#0B0E17] border-l border-slate-800 flex flex-col overflow-hidden"
     >
       <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-800 bg-[#07090E] shrink-0">
@@ -286,17 +290,19 @@ export default function ModelLibraryDrawer({
           </div>
           <div>
             <h2 className="text-sm font-semibold text-slate-100">
-              3D Modellar Kutubxonasi
+              {isUz ? '3D Modellar Kutubxonasi' : '3D Model Library'}
             </h2>
             <p className="text-[11px] text-slate-400">
-              .GLB / .GLTF yuklang, 2 qismga ajrating va sahnaga joylashtiring
+              {isUz
+                ? '.GLB / .GLTF yuklang, 2 qismga ajrating va sahnaga joylashtiring'
+                : 'Upload .GLB / .GLTF, split into 2 parts, and place in the scene'}
             </p>
           </div>
         </div>
         <button
           type="button"
           onClick={onClose}
-          aria-label="Kutubxonani yopish"
+          aria-label={isUz ? 'Kutubxonani yopish' : 'Close library'}
           className="p-2 rounded-lg text-slate-400 hover:text-slate-100 hover:bg-slate-800 transition-colors"
         >
           <X className="w-4 h-4" />
@@ -311,7 +317,7 @@ export default function ModelLibraryDrawer({
           <div className="flex items-center justify-between">
             <span className="font-semibold text-slate-100 flex items-center gap-1.5">
               <Upload className="w-3.5 h-3.5 text-cyan-400" />
-              Yangi 3D Model Yuklash
+              {isUz ? 'Yangi 3D Model Yuklash' : 'Upload New 3D Model'}
             </span>
             <span className="text-[10px] font-mono text-slate-400">.GLB / .GLTF</span>
           </div>
@@ -320,10 +326,12 @@ export default function ModelLibraryDrawer({
             <span className="truncate text-slate-300">
               {selectedFile
                 ? `${selectedFile.name} (${formatBytes(selectedFile.size)})`
-                : 'Kompyuterdan .glb yoki .gltf fayl tanlang'}
+                : isUz
+                  ? 'Kompyuterdan .glb yoki .gltf fayl tanlang'
+                  : 'Select a .glb or .gltf file from your device'}
             </span>
             <span className="px-2 py-1 rounded bg-slate-800 text-cyan-300 text-[11px] font-medium shrink-0">
-              Tanlash
+              {isUz ? 'Tanlash' : 'Browse'}
             </span>
             <input
               data-testid="library-file-input"
@@ -339,13 +347,19 @@ export default function ModelLibraryDrawer({
               htmlFor="library-model-name"
               className="block text-[11px] font-medium text-slate-300"
             >
-              Model nomi (AI chatga shu nom bilan buyruq berasiz)
+              {isUz
+                ? 'Model nomi (AI chatga shu nom bilan buyruq berasiz)'
+                : 'Model name (used for AI chat placement commands)'}
             </label>
             <input
               id="library-model-name"
               data-testid="library-model-name-input"
               type="text"
-              placeholder="Masalan: hitem3d_new, Yangi To'g'on, Qutqaruv Minora"
+              placeholder={
+                isUz
+                  ? "Masalan: hitem3d_new, Yangi To'g'on, Qutqaruv Minora"
+                  : 'e.g. hitem3d_new, New Dam, Rescue Tower'
+              }
               value={customName}
               onChange={(e) => setCustomName(e.target.value)}
               className="w-full px-3 py-2 text-xs rounded-lg bg-[#07090E] border border-slate-700 text-slate-100 focus:outline-none focus:border-cyan-500"
@@ -365,7 +379,15 @@ export default function ModelLibraryDrawer({
             className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-4 rounded-lg bg-cyan-500 text-slate-950 font-semibold hover:bg-cyan-400 disabled:opacity-50 transition-colors"
           >
             <Plus className="w-3.5 h-3.5" />
-            <span>{uploading ? 'Saqlanmoqda...' : 'Kutubxonaga Saqlash'}</span>
+            <span>
+              {uploading
+                ? isUz
+                  ? 'Saqlanmoqda...'
+                  : 'Saving...'
+                : isUz
+                  ? 'Kutubxonaga Saqlash'
+                  : 'Save to Library'}
+            </span>
           </button>
         </form>
 
@@ -395,32 +417,40 @@ export default function ModelLibraryDrawer({
             <MessageSquare className="w-4 h-4 text-cyan-400 shrink-0" />
             <div>
               <div className="font-semibold text-cyan-200">
-                AI Chat orqali joylashtirish
+                {isUz ? 'AI Chat orqali joylashtirish' : 'Place via AI Chat'}
               </div>
               <div className="text-[11px] text-slate-400">
-                Masalan: &quot;Yangi To&apos;g&apos;on ni to&apos;g&apos;on o&apos;rniga o&apos;rnat&quot;
+                {isUz
+                  ? 'Masalan: "Yangi To\'g\'on ni to\'g\'on o\'rniga o\'rnat"'
+                  : 'e.g. "Replace the dam with New Dam"'}
               </div>
             </div>
           </div>
-          <span className="text-[11px] font-medium text-cyan-300 shrink-0">Ochish →</span>
+          <span className="text-[11px] font-medium text-cyan-300 shrink-0">
+            {isUz ? 'Ochish →' : 'Open →'}
+          </span>
         </button>
 
         <div className="space-y-2.5">
           <div className="flex items-center justify-between">
             <h3 className="text-xs font-semibold text-slate-200">
-              Saqlangan Modellar ({models.length})
+              {isUz ? 'Saqlangan Modellar' : 'Saved Models'} ({models.length})
             </h3>
             <span className="text-[10px] font-mono text-slate-500">
-              Brauzerda doimiy saqlanadi
+              {isUz ? 'Brauzerda doimiy saqlanadi' : 'Persisted in browser'}
             </span>
           </div>
 
           {models.length === 0 ? (
             <div className="p-4 rounded-xl border border-slate-800 bg-[#07090E] text-center text-slate-400 space-y-1">
               <Box className="w-6 h-6 text-slate-600 mx-auto" />
-              <div className="font-medium text-slate-300">Kutubxona hozircha bo&apos;sh</div>
+              <div className="font-medium text-slate-300">
+                {isUz ? "Kutubxona hozircha bo'sh" : 'Library is empty'}
+              </div>
               <div className="text-[11px]">
-                Yuqoridan .glb yoki .gltf model yuklab, unga nom bering.
+                {isUz
+                  ? 'Yuqoridan .glb yoki .gltf model yuklab, unga nom bering.'
+                  : 'Upload a .glb or .gltf model above and give it a name.'}
               </div>
             </div>
           ) : (
@@ -499,7 +529,7 @@ export default function ModelLibraryDrawer({
                           }`}
                         >
                           <Scissors className="w-3 h-3" />
-                          <span>2 qismga ajratish</span>
+                          <span>{isUz ? '2 qismga ajratish' : 'Split 2 Parts'}</span>
                         </button>
                         <button
                           type="button"
@@ -746,12 +776,12 @@ export default function ModelLibraryDrawer({
                           className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-cyan-500 hover:text-slate-950 text-cyan-300 border border-slate-700 font-medium text-[11px] transition-colors shrink-0"
                         >
                           <MapPin className="w-3 h-3" />
-                          <span>O&apos;rnatish</span>
+                          <span>{isUz ? "O'rnatish" : 'Place'}</span>
                         </button>
                       </div>
 
                       <div className="flex items-center gap-2 text-[10px] font-mono text-slate-400">
-                        <span>Masshtab:</span>
+                        <span>{isUz ? 'Masshtab:' : 'Scale:'}</span>
                         <input
                           type="range"
                           min="0.3"
@@ -773,7 +803,7 @@ export default function ModelLibraryDrawer({
 
                       <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
                         <div className="flex items-center gap-1 text-[10px] font-mono text-slate-400">
-                          <span>Burilish:</span>
+                          <span>{isUz ? 'Burilish:' : 'Rotate:'}</span>
                           {[0, 90, 180, 270].map((deg) => (
                             <button
                               key={deg}
@@ -806,7 +836,15 @@ export default function ModelLibraryDrawer({
                             }`}
                           >
                             <Navigation className="w-3 h-3" />
-                            <span>{isActiveAsDrone ? 'Faol Dron' : 'Dron sifatida'}</span>
+                            <span>
+                              {isActiveAsDrone
+                                ? isUz
+                                  ? 'Faol Dron'
+                                  : 'Active Drone'
+                                : isUz
+                                  ? 'Dron sifatida'
+                                  : 'Use as Drone'}
+                            </span>
                           </button>
 
                           <button
@@ -820,7 +858,15 @@ export default function ModelLibraryDrawer({
                             }`}
                           >
                             <Compass className="w-3 h-3" />
-                            <span>{isActiveAsUsv ? 'Faol USV' : 'USV sifatida'}</span>
+                            <span>
+                              {isActiveAsUsv
+                                ? isUz
+                                  ? 'Faol USV'
+                                  : 'Active USV'
+                                : isUz
+                                  ? 'USV sifatida'
+                                  : 'Use as USV'}
+                            </span>
                           </button>
                         </div>
                       </div>
@@ -835,7 +881,7 @@ export default function ModelLibraryDrawer({
         {placedModels.length > 0 && (
           <div className="space-y-2 pt-2 border-t border-slate-800">
             <h3 className="text-xs font-semibold text-slate-200">
-              Sahnaga O&apos;rnatilgan Modellar ({placedModels.length})
+              {isUz ? "Sahnaga O'rnatilgan Modellar" : 'Placed Scene Models'} ({placedModels.length})
             </h3>
             <div className="space-y-2" data-testid="placed-models-list">
               {placedModels.map((item) => (
@@ -852,9 +898,21 @@ export default function ModelLibraryDrawer({
                       {!item.replaceUsv && !item.replaceDrone
                         ? ` · (${Math.round(item.x)}m, ${Math.round(item.z)}m)`
                         : ''}
-                      {item.replaceDam ? " · To'g'on o'rnida" : ''}
-                      {item.replaceUsv ? " · Avtonom USV o'rnida" : ''}
-                      {item.replaceDrone ? " · Avtonom SAR droni o'rnida" : ''}
+                      {item.replaceDam
+                        ? isUz
+                          ? " · To'g'on o'rnida"
+                          : ' · Replacing Dam'
+                        : ''}
+                      {item.replaceUsv
+                        ? isUz
+                          ? " · Avtonom USV o'rnida"
+                          : ' · Replacing USV'
+                        : ''}
+                      {item.replaceDrone
+                        ? isUz
+                          ? " · Avtonom SAR droni o'rnida"
+                          : ' · Replacing Drone'
+                        : ''}
                     </div>
                   </div>
                   <div className="flex items-center gap-1 shrink-0">

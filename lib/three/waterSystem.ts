@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { getRiverConfluencePoint, UNIFIED_WATER_PALETTE } from '../sim/hydrology';
 import { ScenarioDefinition } from '../sim/types';
+import { canRenderToHalfFloatFBO, isRendererContextLost } from './webglUtils';
 
 // World-space bounds mapped onto the [0..1] GPU heightfield texture
 const SIM_WORLD_WIDTH = 130; // [-65 .. +65] along river X
@@ -265,6 +266,7 @@ const WATER_SURFACE_FRAGMENT_SHADER = `
   uniform float scenarioCurveFreq;
   uniform float lakeOutletZ;
   uniform float floodRise;
+  uniform float uSurgeFrontX;
   uniform vec3 waterColor;
   uniform vec3 deepColor;
   uniform vec3 shallowColor;
@@ -412,13 +414,19 @@ const WATER_SURFACE_FRAGMENT_SHADER = `
 
     vec3 color = mix(waterBody, skyRefl, clamp(fresnel * 0.72, 0.08, 0.82)) + sunSpec;
 
-    // Subtle crest & shoreline contact foam (suppressed smoothly across ocean confluence)
+    // Subtle crest, flood-bore front, & shoreline contact foam (suppressed smoothly across ocean confluence)
     float slope = length(N.xz);
     float crestFoam = smoothstep(0.24, 0.38, slope) * 0.20 * (1.0 - estuaryColorT);
     float shoreNoise = 0.35 + 0.22 * sin(vWorldPos.x * 1.7 + vWorldPos.z * 2.1 - time * 2.0)
                             + 0.15 * cos(vWorldPos.x * 3.1 - vWorldPos.z * 1.4);
     float shoreFoam = (1.0 - smoothstep(0.04, 0.38, depth)) * shoreNoise * step(0.005, depth) * (1.0 - estuaryColorT * 0.88);
-    color = mix(color, vec3(0.84, 0.91, 0.96), clamp(crestFoam + shoreFoam * 0.42, 0.0, 0.46));
+    float boreDist = vWorldPos.x - uSurgeFrontX;
+    float boreBand = exp(-pow(boreDist / 26.0, 2.0)) * clamp(floodRise * 0.65, 0.0, 1.0);
+    float boreNoise = 0.55 + 0.45 * sin(vWorldPos.x * 0.45 - time * 5.2 + vWorldPos.z * 0.65);
+    float behindWake = (1.0 - smoothstep(-95.0, 18.0, boreDist)) * smoothstep(0.25, 2.2, floodRise) * 0.26 * shoreNoise;
+    float floodFoam = (boreBand * boreNoise * 0.72 + behindWake) * (1.0 - estuaryColorT * 0.85);
+    float totalFoam = clamp(crestFoam + shoreFoam * 0.42 + floodFoam, 0.0, 0.82);
+    color = mix(color, vec3(0.86, 0.92, 0.97), totalFoam);
 
     // Match scene FogExp2 seamlessly
     float viewDist = length(cameraPosition - vWorldPos);
@@ -477,6 +485,7 @@ export class RealisticWaterSystem {
 
   private simAccumulator = 0;
   private readonly fixedStepDt = 1 / 60;
+  private readonly canRunGpuPde: boolean;
 
   constructor(
     renderer: THREE.WebGLRenderer,
@@ -486,12 +495,10 @@ export class RealisticWaterSystem {
     width: number,
     height: number
   ) {
-    const gl = renderer.getContext();
-    gl.getExtension('EXT_color_buffer_float');
-    gl.getExtension('EXT_color_buffer_half_float');
+    this.canRunGpuPde = canRenderToHalfFloatFBO(renderer);
 
     const rtOpts: THREE.RenderTargetOptions = {
-      type: THREE.HalfFloatType,
+      type: this.canRunGpuPde ? THREE.HalfFloatType : THREE.UnsignedByteType,
       format: THREE.RGBAFormat,
       minFilter: THREE.LinearFilter,
       magFilter: THREE.LinearFilter,
@@ -726,83 +733,93 @@ export class RealisticWaterSystem {
     turbidity: number,
     sunGlare: number,
     floodRise = 0,
-    dt = 1 / 60
+    dt = 1 / 60,
+    enableCaustics = true
   ) {
-    const prevTarget = renderer.getRenderTarget();
     this.waterMaterial.uniforms.floodRise.value = floodRise;
 
-    let steppedWavePde = false;
+    if (this.canRunGpuPde && !isRendererContextLost(renderer)) {
+      const prevTarget = renderer.getRenderTarget();
+      let steppedWavePde = false;
 
-    // 1. Volume-conserving body displacement (USV hull, swimmer)
-    if (this.pendingDisplacements.length > 0) {
-      this.simMesh.material = this.bodyDisplaceMaterial;
-      for (const disp of this.pendingDisplacements) {
-        this.bodyDisplaceMaterial.uniforms.simTex.value = this.targetA.texture;
-        this.bodyDisplaceMaterial.uniforms.oldCenter.value.set(disp.oldU, disp.oldV);
-        this.bodyDisplaceMaterial.uniforms.newCenter.value.set(disp.newU, disp.newV);
-        this.bodyDisplaceMaterial.uniforms.radius.value = disp.radius;
-        this.bodyDisplaceMaterial.uniforms.strength.value = disp.strength;
-        renderer.setRenderTarget(this.targetB);
-        renderer.render(this.simScene, this.simCamera);
-        this.swapTargets();
+      try {
+        // 1. Volume-conserving body displacement (USV hull, swimmer)
+        if (this.pendingDisplacements.length > 0) {
+          this.simMesh.material = this.bodyDisplaceMaterial;
+          for (const disp of this.pendingDisplacements) {
+            this.bodyDisplaceMaterial.uniforms.simTex.value = this.targetA.texture;
+            this.bodyDisplaceMaterial.uniforms.oldCenter.value.set(disp.oldU, disp.oldV);
+            this.bodyDisplaceMaterial.uniforms.newCenter.value.set(disp.newU, disp.newV);
+            this.bodyDisplaceMaterial.uniforms.radius.value = disp.radius;
+            this.bodyDisplaceMaterial.uniforms.strength.value = disp.strength;
+            renderer.setRenderTarget(this.targetB);
+            renderer.render(this.simScene, this.simCamera);
+            this.swapTargets();
+          }
+          this.pendingDisplacements.length = 0;
+          steppedWavePde = true;
+        }
+
+        // 2. Inject point ripple drops (clicks, splashes, debris turbulence)
+        if (this.pendingDrops.length > 0) {
+          this.simMesh.material = this.dropMaterial;
+          for (const drop of this.pendingDrops) {
+            this.dropMaterial.uniforms.simTex.value = this.targetA.texture;
+            this.dropMaterial.uniforms.center.value.set(drop.u, drop.v);
+            this.dropMaterial.uniforms.radius.value = drop.radius;
+            this.dropMaterial.uniforms.strength.value = drop.strength;
+            renderer.setRenderTarget(this.targetB);
+            renderer.render(this.simScene, this.simCamera);
+            this.swapTargets();
+          }
+          this.pendingDrops.length = 0;
+          steppedWavePde = true;
+        }
+
+        // 3. Fixed-timestep shallow-water wave equation (FPS-independent speed & damping)
+        const clampedDt = Math.min(0.08, Math.max(0.001, dt));
+        this.simAccumulator += clampedDt;
+        let substeps = 0;
+        while (this.simAccumulator >= this.fixedStepDt && substeps < 3) {
+          this.simAccumulator -= this.fixedStepDt;
+          substeps++;
+          steppedWavePde = true;
+
+          this.simMesh.material = this.updateMaterial;
+          this.updateMaterial.uniforms.simTex.value = this.targetA.texture;
+          this.updateMaterial.uniforms.time.value = elapsed;
+          this.updateMaterial.uniforms.currentSpeed.value = currentSpeed;
+          renderer.setRenderTarget(this.targetB);
+          renderer.render(this.simScene, this.simCamera);
+          this.swapTargets();
+        }
+        if (this.simAccumulator > this.fixedStepDt * 3) {
+          this.simAccumulator = 0;
+        }
+
+        if (steppedWavePde) {
+          // 4. Compute wave normals into .ba
+          this.simMesh.material = this.normalMaterial;
+          this.normalMaterial.uniforms.simTex.value = this.targetA.texture;
+          renderer.setRenderTarget(this.targetB);
+          renderer.render(this.simScene, this.simCamera);
+          this.swapTargets();
+
+          // 5. Render Evan Wallace dFdx/dFdy refracted caustics map onto riverbed (only when camera is nearby)
+          if (enableCaustics) {
+            this.causticsMaterial.uniforms.heightMap.value = this.targetA.texture;
+            renderer.setRenderTarget(this.causticsTarget);
+            renderer.clearColor();
+            renderer.render(this.causticsScene, this.simCamera);
+          }
+        }
+      } finally {
+        renderer.setRenderTarget(prevTarget);
       }
+    } else {
       this.pendingDisplacements.length = 0;
-      steppedWavePde = true;
-    }
-
-    // 2. Inject point ripple drops (clicks, splashes, debris turbulence)
-    if (this.pendingDrops.length > 0) {
-      this.simMesh.material = this.dropMaterial;
-      for (const drop of this.pendingDrops) {
-        this.dropMaterial.uniforms.simTex.value = this.targetA.texture;
-        this.dropMaterial.uniforms.center.value.set(drop.u, drop.v);
-        this.dropMaterial.uniforms.radius.value = drop.radius;
-        this.dropMaterial.uniforms.strength.value = drop.strength;
-        renderer.setRenderTarget(this.targetB);
-        renderer.render(this.simScene, this.simCamera);
-        this.swapTargets();
-      }
       this.pendingDrops.length = 0;
-      steppedWavePde = true;
     }
-
-    // 3. Fixed-timestep shallow-water wave equation (FPS-independent speed & damping)
-    const clampedDt = Math.min(0.08, Math.max(0.001, dt));
-    this.simAccumulator += clampedDt;
-    let substeps = 0;
-    while (this.simAccumulator >= this.fixedStepDt && substeps < 3) {
-      this.simAccumulator -= this.fixedStepDt;
-      substeps++;
-      steppedWavePde = true;
-
-      this.simMesh.material = this.updateMaterial;
-      this.updateMaterial.uniforms.simTex.value = this.targetA.texture;
-      this.updateMaterial.uniforms.time.value = elapsed;
-      this.updateMaterial.uniforms.currentSpeed.value = currentSpeed;
-      renderer.setRenderTarget(this.targetB);
-      renderer.render(this.simScene, this.simCamera);
-      this.swapTargets();
-    }
-    if (this.simAccumulator > this.fixedStepDt * 3) {
-      this.simAccumulator = 0;
-    }
-
-    if (steppedWavePde) {
-      // 4. Compute wave normals into .ba
-      this.simMesh.material = this.normalMaterial;
-      this.normalMaterial.uniforms.simTex.value = this.targetA.texture;
-      renderer.setRenderTarget(this.targetB);
-      renderer.render(this.simScene, this.simCamera);
-      this.swapTargets();
-
-      // 5. Render Evan Wallace dFdx/dFdy refracted caustics map onto riverbed
-      this.causticsMaterial.uniforms.heightMap.value = this.targetA.texture;
-      renderer.setRenderTarget(this.causticsTarget);
-      renderer.clearColor();
-      renderer.render(this.causticsScene, this.simCamera);
-    }
-
-    renderer.setRenderTarget(prevTarget);
 
     // Update water surface uniforms
     const u = this.waterMaterial.uniforms;
@@ -819,16 +836,23 @@ export class RealisticWaterSystem {
     camera: THREE.Camera,
     waterMesh: THREE.Mesh
   ) {
+    if (isRendererContextLost(renderer)) return;
     const prevTarget = renderer.getRenderTarget();
     const prevClips = renderer.clippingPlanes;
+    const prevShadowAutoUpdate = renderer.shadowMap.autoUpdate;
     waterMesh.visible = false;
+    renderer.shadowMap.autoUpdate = false;
     renderer.clippingPlanes = this.refractClipPlanes;
-    renderer.setRenderTarget(this.refractionTarget);
-    renderer.render(scene, camera);
-    renderer.clippingPlanes = prevClips;
-    renderer.setRenderTarget(prevTarget);
-    waterMesh.visible = true;
-    this.waterMaterial.uniforms.useRefraction.value = 1.0;
+    try {
+      renderer.setRenderTarget(this.refractionTarget);
+      renderer.render(scene, camera);
+      this.waterMaterial.uniforms.useRefraction.value = 1.0;
+    } finally {
+      renderer.clippingPlanes = prevClips;
+      renderer.setRenderTarget(prevTarget);
+      renderer.shadowMap.autoUpdate = prevShadowAutoUpdate;
+      waterMesh.visible = true;
+    }
   }
 
   public setRefractionEnabled(enabled: boolean) {
@@ -841,10 +865,11 @@ export class RealisticWaterSystem {
   }
 
   public resize(width: number, height: number) {
-    this.refractionTarget.setSize(
-      Math.max(256, Math.floor(width * 0.6)),
-      Math.max(256, Math.floor(height * 0.6))
-    );
+    const nextW = Math.max(256, Math.floor(width * 0.6));
+    const nextH = Math.max(256, Math.floor(height * 0.6));
+    if (this.refractionTarget.width !== nextW || this.refractionTarget.height !== nextH) {
+      this.refractionTarget.setSize(nextW, nextH);
+    }
   }
 
   public dispose() {

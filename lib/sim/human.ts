@@ -216,6 +216,14 @@ export function stepHumanAgent(
         [-6, 0],
         [0, 6],
         [0, -6],
+        [12, 0],
+        [-12, 0],
+        [0, 12],
+        [0, -12],
+        [10, 10],
+        [-10, 10],
+        [10, -10],
+        [-10, -10],
       ]) {
         const cx = Math.max(minX, Math.min(maxX, human.x + ox));
         const cz = Math.max(minZ, Math.min(maxZ, human.z + oz));

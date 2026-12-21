@@ -3,11 +3,13 @@
 import React, { useState } from 'react';
 import { X, Play, CheckCircle2, XCircle, ShieldAlert } from 'lucide-react';
 import { runVerificationSuite } from '@/lib/sim/verifier';
-import { VerificationCaseResult } from '@/lib/sim/types';
+import { UI_STRINGS } from '@/lib/i18n/ui';
+import { UiLanguage, VerificationCaseResult } from '@/lib/sim/types';
 
 interface ValidationDrawerProps {
   open: boolean;
   onClose: () => void;
+  uiLang?: UiLanguage;
 }
 
 const ADAPTED_STACK = [
@@ -41,10 +43,13 @@ const ADAPTED_STACK = [
 export default function ValidationDrawer({
   open,
   onClose,
+  uiLang = 'uz',
 }: ValidationDrawerProps) {
   const [results, setResults] = useState<VerificationCaseResult[]>(() =>
     runVerificationSuite()
   );
+  const t = UI_STRINGS[uiLang];
+  const isUz = uiLang === 'uz';
 
   if (!open) return null;
 
@@ -58,10 +63,10 @@ export default function ValidationDrawer({
       <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-800">
         <div>
           <h2 className="text-sm font-semibold text-slate-100">
-            Verification &amp; Adapted Stack
+            {t.validationTitle}
           </h2>
           <p className="text-xs text-slate-400">
-            Dossier Section 13 Test Matrix · Safety &amp; Tool Replacement
+            {t.validationSubtitle}
           </p>
         </div>
         <button
@@ -80,10 +85,14 @@ export default function ValidationDrawer({
           <div className="flex items-center justify-between">
             <div>
               <h3 className="text-xs font-semibold text-slate-200">
-                Automated Verification Suite ({passedCount}/{results.length} Passed)
+                {isUz
+                  ? `Avtomatik Tekshiruv (${passedCount}/${results.length} o‘tdi)`
+                  : `Automated Verification Suite (${passedCount}/${results.length} Passed)`}
               </h3>
               <p className="text-[11px] text-slate-400">
-                Deterministic checks executed against pure simulation modules
+                {isUz
+                  ? 'Sof simulyatsiya modullarida bajarilgan deterministik testlar'
+                  : 'Deterministic checks executed against pure simulation modules'}
               </p>
             </div>
             <button
@@ -92,7 +101,7 @@ export default function ValidationDrawer({
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-cyan-500 text-slate-950 hover:bg-cyan-400 transition-colors"
             >
               <Play className="w-3.5 h-3.5" />
-              <span>Re-Run Suite</span>
+              <span>{t.validationRunBtn}</span>
             </button>
           </div>
 
@@ -121,10 +130,10 @@ export default function ValidationDrawer({
                 </div>
                 <p className="text-[11px] text-slate-400">{tc.criterion}</p>
                 <p className="text-[11px] font-mono text-cyan-300">
-                  Measured: {tc.measuredOutput}
+                  {isUz ? 'O‘lchandi' : 'Measured'}: {tc.measuredOutput}
                 </p>
                 <p className="text-[11px] text-slate-500">
-                  Limitation: {tc.limitationNote}
+                  {isUz ? 'Cheklov' : 'Limitation'}: {tc.limitationNote}
                 </p>
               </div>
             ))}
@@ -134,14 +143,16 @@ export default function ValidationDrawer({
         {/* Replaced Software & Language Stack */}
         <section className="space-y-2">
           <h3 className="text-xs font-semibold text-slate-200">
-            Adapted Architecture &amp; Tool Replacement
+            {isUz
+              ? 'Moslashtirilgan Arxitektura va Texnologiyalar'
+              : 'Adapted Architecture & Tool Replacement'}
           </h3>
           <div className="rounded-lg border border-slate-800 overflow-hidden">
             <table className="w-full text-left text-[11px]">
               <thead className="bg-[#07090E] text-slate-400 border-b border-slate-800">
                 <tr>
-                  <th className="py-2 px-2.5 font-medium">Subsystem</th>
-                  <th className="py-2 px-2.5 font-medium">Active Implementation</th>
+                  <th className="py-2 px-2.5 font-medium">{isUz ? 'Quyi tizim' : 'Subsystem'}</th>
+                  <th className="py-2 px-2.5 font-medium">{isUz ? 'Faol yechim' : 'Active Implementation'}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800 bg-[#0B0E17]">
@@ -150,7 +161,7 @@ export default function ValidationDrawer({
                     <td className="py-2 px-2.5 text-slate-300 align-top">
                       <div className="font-medium">{row.layer}</div>
                       <div className="text-[10px] text-slate-500">
-                        Replaced: {row.dossierOriginal}
+                        {isUz ? 'Asl' : 'Replaced'}: {row.dossierOriginal}
                       </div>
                     </td>
                     <td className="py-2 px-2.5 text-cyan-200 align-top">
@@ -167,10 +178,16 @@ export default function ValidationDrawer({
         <section className="p-3.5 rounded-lg border border-slate-800 bg-[#07090E] space-y-1.5">
           <div className="flex items-center gap-2 text-xs font-semibold text-amber-300">
             <ShieldAlert className="w-4 h-4" />
-            <span>Safety, Ethics &amp; Operational Boundary</span>
+            <span>
+              {isUz
+                ? 'Xavfsizlik, Etika va Chegaralar'
+                : 'Safety, Ethics & Operational Boundary'}
+            </span>
           </div>
           <p className="text-[11px] text-slate-400 leading-relaxed">
-            This digital twin is a simulation-only research and demonstration baseline. Simulated detections, geolocation estimates, fatigue curves, and flood flow fields do not represent real emergency dispatch authority or validated clinical drowning prediction.
+            {isUz
+              ? 'Ushbu raqamli egizak faqat tadqiqot va namoyish uchun mo‘ljallangan simulyatsiyadir. Aniqlashlar, geolokatsiya baholari va oqim maydonlari haqiqiy favqulodda dispetcherlik tizimi o‘rnini bosmaydi.'
+              : 'This digital twin is a simulation-only research and demonstration baseline. Simulated detections, geolocation estimates, fatigue curves, and flood flow fields do not represent real emergency dispatch authority or validated clinical drowning prediction.'}
           </p>
         </section>
       </div>
