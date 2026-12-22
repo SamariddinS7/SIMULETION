@@ -40,6 +40,7 @@ import {
 } from '@/lib/hydro/physics/PhysicsConfig';
 import HydroTelemetryCharts from './HydroTelemetryCharts';
 import type { useHydroStudioController } from '@/lib/hydro/useHydroStudioController';
+import type { UiLanguage } from '@/lib/sim/types';
 
 export type CameraPresetId =
   | 'overview'
@@ -53,6 +54,7 @@ interface DamControlDockProps {
   controller: ReturnType<typeof useHydroStudioController>;
   collapsed: boolean;
   onToggleCollapse: () => void;
+  uiLang?: UiLanguage;
 }
 
 type DockTab = 'gates' | 'environment' | 'visuals' | 'telemetry' | 'camera';
@@ -61,11 +63,21 @@ export default function DamControlDock({
   controller,
   collapsed,
   onToggleCollapse,
+  uiLang = 'uz',
 }: DamControlDockProps) {
+  const isUz = uiLang === 'uz';
   const [activeTab, setActiveTab] = useState<DockTab>('gates');
   const [poolResetInput, setPoolResetInput] = useState<number>(
     controller.hydroSim.initialPoolElevationM
   );
+
+  const gateStateLabel = (state: string) => {
+    if (state === 'OPEN') return isUz ? 'OCHIQ' : 'OPEN';
+    if (state === 'CLOSED') return isUz ? 'YOPIQ' : 'CLOSED';
+    if (state === 'OPENING') return isUz ? 'OCHILMOQDA' : 'OPENING';
+    if (state === 'CLOSING') return isUz ? 'YOPILMOQDA' : 'CLOSING';
+    return state;
+  };
 
   const {
     hydroSim,
@@ -127,10 +139,26 @@ export default function DamControlDock({
           type="button"
           onClick={onToggleCollapse}
           className="flex items-center gap-1.5 px-3 py-1 rounded-t-lg bg-[#0e1626]/95 border border-b-0 border-slate-700 text-xs font-medium text-slate-300 hover:text-white hover:bg-slate-800 transition-colors shadow-lg"
-          aria-label={collapsed ? 'Show control dock' : 'Hide control dock'}
+          aria-label={
+            collapsed
+              ? isUz
+                ? "Gidro boshqaruv panelini ko'rsatish"
+                : 'Show control dock'
+              : isUz
+                ? "Boshqaruv panelini yig'ish"
+                : 'Hide control dock'
+          }
         >
           {collapsed ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-          <span>{collapsed ? 'Show Hydro Control Dock (H)' : 'Hide Dock (H)'}</span>
+          <span>
+            {collapsed
+              ? isUz
+                ? "Gidro boshqaruvni ko'rsatish (H)"
+                : 'Show Hydro Control Dock (H)'
+              : isUz
+                ? "Panelni yig'ish (H)"
+                : 'Hide Dock (H)'}
+          </span>
         </button>
       </div>
 
@@ -148,25 +176,37 @@ export default function DamControlDock({
                 }`}
               >
                 {running ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-                <span>{running ? 'Pause' : 'Run'}</span>
+                <span>
+                  {running
+                    ? isUz
+                      ? "To'xtatish"
+                      : 'Pause'
+                    : isUz
+                      ? 'Ishga tushirish'
+                      : 'Run'}
+                </span>
               </button>
 
               <button
                 type="button"
                 onClick={handleSingleStep}
                 className="flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-medium"
-                title="Advance 1 CFL-bounded step (dt = 0.05s)"
+                title={
+                  isUz
+                    ? '1 CFL qadamiga oldinga (dt = 0.05s)'
+                    : 'Advance 1 CFL-bounded step (dt = 0.05s)'
+                }
               >
                 <StepForward className="w-3.5 h-3.5 text-cyan-400" />
-                <span>Step</span>
+                <span>{isUz ? 'Qadam' : 'Step'}</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => handleReset(poolResetInput)}
                 className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border border-slate-700"
-                title="Reset Hydrodynamic Domain"
-                aria-label="Reset simulation"
+                title={isUz ? 'Gidrodinamik sohani tiklash' : 'Reset Hydrodynamic Domain'}
+                aria-label={isUz ? 'Simulyatsiyani tiklash' : 'Reset simulation'}
               >
                 <RotateCcw className="w-3.5 h-3.5" />
               </button>
@@ -195,11 +235,31 @@ export default function DamControlDock({
 
             <div className="flex items-center gap-1 bg-slate-900 border border-slate-800 p-0.5 rounded-lg text-[11px] font-medium flex-wrap">
               {[
-                { id: 'gates' as DockTab, label: 'Gates & Inflow', icon: Sliders },
-                { id: 'environment' as DockTab, label: 'Env & Solver', icon: Cpu },
-                { id: 'visuals' as DockTab, label: 'Visuals & Probes', icon: Eye },
-                { id: 'telemetry' as DockTab, label: 'Charts & Export', icon: Activity },
-                { id: 'camera' as DockTab, label: 'Cameras & Presets', icon: Camera },
+                {
+                  id: 'gates' as DockTab,
+                  label: isUz ? 'Darvozalar va oqim' : 'Gates & Inflow',
+                  icon: Sliders,
+                },
+                {
+                  id: 'environment' as DockTab,
+                  label: isUz ? 'Muhit va yechuvchi' : 'Env & Solver',
+                  icon: Cpu,
+                },
+                {
+                  id: 'visuals' as DockTab,
+                  label: isUz ? "Ko'rinish va datchik" : 'Visuals & Probes',
+                  icon: Eye,
+                },
+                {
+                  id: 'telemetry' as DockTab,
+                  label: isUz ? 'Grafik va eksport' : 'Charts & Export',
+                  icon: Activity,
+                },
+                {
+                  id: 'camera' as DockTab,
+                  label: isUz ? 'Kamera va ssenariy' : 'Cameras & Presets',
+                  icon: Camera,
+                },
               ].map((tab) => {
                 const Icon = tab.icon;
                 return (
@@ -223,10 +283,10 @@ export default function DamControlDock({
             <div className="flex items-center gap-2">
               <div className="text-right">
                 <div className="text-[10px] uppercase font-mono text-slate-400">
-                  Pool {snapshot.reservoir.meanPoolElevationM.toFixed(2)}m
+                  {isUz ? 'Hovuz' : 'Pool'} {snapshot.reservoir.meanPoolElevationM.toFixed(2)}m
                 </div>
                 <div className="text-[10px] font-mono text-emerald-400">
-                  Mass Err {snapshot.massBalance.relativeErrorPct.toFixed(4)}%
+                  {isUz ? 'Massa xat.' : 'Mass Err'} {snapshot.massBalance.relativeErrorPct.toFixed(4)}%
                 </div>
               </div>
               <div className="w-16 h-2.5 bg-slate-800 rounded-full overflow-hidden border border-slate-700">
@@ -252,7 +312,7 @@ export default function DamControlDock({
                   <div className="flex items-center justify-between mb-1">
                     <span className="font-semibold flex items-center gap-1 text-slate-200">
                       <Waves className="w-3.5 h-3.5 text-cyan-400" />
-                      Upstream Tributary Inflow
+                      {isUz ? 'Yuqori irmoq kirishi' : 'Upstream Tributary Inflow'}
                     </span>
                     <span className="font-mono text-cyan-300 font-bold">
                       {hydroSim.tributaryInflowM3s.toFixed(0)} m³/s
@@ -269,7 +329,9 @@ export default function DamControlDock({
                   />
                   <div className="flex justify-between text-[10px] text-slate-500 font-mono mt-1">
                     <span>0 m³/s</span>
-                    <span>Rain: +{snapshot.precipitationQ_m3s.toFixed(1)}</span>
+                    <span>
+                      {isUz ? "Yomg'ir" : 'Rain'}: +{snapshot.precipitationQ_m3s.toFixed(1)}
+                    </span>
                     <span>800 m³/s</span>
                   </div>
                 </div>
@@ -278,7 +340,7 @@ export default function DamControlDock({
                   <div className="flex items-center justify-between mb-1">
                     <span className="font-semibold flex items-center gap-1 text-slate-200">
                       <Droplets className="w-3.5 h-3.5 text-blue-400" />
-                      Reset Reservoir Level
+                      {isUz ? 'Suv ombori sathini tiklash' : 'Reset Reservoir Level'}
                     </span>
                     <span className="font-mono text-blue-300 font-bold">
                       {poolResetInput.toFixed(1)} m MSL
@@ -299,12 +361,12 @@ export default function DamControlDock({
                       onClick={() => handleReset(poolResetInput)}
                       className="px-2 py-0.5 rounded bg-blue-700 hover:bg-blue-600 text-white text-[11px] font-semibold"
                     >
-                      Apply
+                      {isUz ? "Qo'llash" : 'Apply'}
                     </button>
                   </div>
                   <div className="flex justify-between text-[10px] text-slate-500 font-mono mt-1">
-                    <span>Spillway Lip: 64m</span>
-                    <span>Crest: 80m</span>
+                    <span>{isUz ? 'Tashlagich labi: 64m' : 'Spillway Lip: 64m'}</span>
+                    <span>{isUz ? 'Qirra: 80m' : 'Crest: 80m'}</span>
                   </div>
                 </div>
 
@@ -312,7 +374,7 @@ export default function DamControlDock({
                   <div className="flex items-center justify-between mb-1">
                     <span className="font-semibold flex items-center gap-1 text-slate-200">
                       <Gauge className="w-3.5 h-3.5 text-amber-400" />
-                      Master All Gates
+                      {isUz ? 'Barcha darvozalar' : 'Master All Gates'}
                     </span>
                     <span className="font-mono text-amber-300 font-bold">
                       {avgAllGatesPct.toFixed(0)}%
@@ -333,19 +395,23 @@ export default function DamControlDock({
                       onClick={() => handleSetAllGates(0)}
                       className="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[10px] border border-slate-700"
                     >
-                      Close
+                      {isUz ? 'Yopish' : 'Close'}
                     </button>
                     <button
                       type="button"
                       onClick={() => handleSetAllGates(100)}
                       className="px-1.5 py-0.5 rounded bg-amber-700 hover:bg-amber-600 text-[10px] text-white"
                     >
-                      Open
+                      {isUz ? 'Ochish' : 'Open'}
                     </button>
                   </div>
                   <div className="flex justify-between text-[10px] text-slate-500 font-mono mt-1">
-                    <span>Total Out: {snapshot.outflowTotalM3s.toFixed(1)} m³/s</span>
-                    <span>Overtop: {snapshot.overtopQ_m3s.toFixed(1)}</span>
+                    <span>
+                      {isUz ? 'Jami chiqish' : 'Total Out'}: {snapshot.outflowTotalM3s.toFixed(1)} m³/s
+                    </span>
+                    <span>
+                      {isUz ? 'Toshish' : 'Overtop'}: {snapshot.overtopQ_m3s.toFixed(1)}
+                    </span>
                   </div>
                 </div>
               </div>
@@ -367,15 +433,17 @@ export default function DamControlDock({
                             : 'bg-amber-950 text-amber-300 border border-amber-800'
                         }`}
                       >
-                        {gate.operationalState}
+                        {gateStateLabel(gate.operationalState)}
                       </span>
                     </div>
 
                     <div>
                       <div className="flex justify-between text-[10px] font-mono text-slate-400 mb-0.5">
-                        <span>Target: {gate.targetOpeningPct.toFixed(0)}%</span>
+                        <span>
+                          {isUz ? 'Maqsad' : 'Target'}: {gate.targetOpeningPct.toFixed(0)}%
+                        </span>
                         <span className="text-cyan-300">
-                          Pos: {gate.currentOpeningPct.toFixed(1)}%
+                          {isUz ? 'Holat' : 'Pos'}: {gate.currentOpeningPct.toFixed(1)}%
                         </span>
                       </div>
                       <input
@@ -392,7 +460,9 @@ export default function DamControlDock({
                     </div>
 
                     <div className="flex items-center justify-between gap-2 text-[10px] font-mono text-slate-400">
-                      <span>Hoist {gate.speedPctPerSec.toFixed(0)}%/s</span>
+                      <span>
+                        {isUz ? "Ko'tarish" : 'Hoist'} {gate.speedPctPerSec.toFixed(0)}%/s
+                      </span>
                       <input
                         type="range"
                         min="2"
@@ -422,13 +492,17 @@ export default function DamControlDock({
               <div className="bg-slate-900/90 p-2.5 rounded-lg border border-slate-800 space-y-2">
                 <div className="font-semibold text-cyan-300 flex items-center gap-1.5">
                   <Wind className="w-3.5 h-3.5" />
-                  <span>Wind, Rain &amp; Thermal Fluids</span>
+                  <span>
+                    {isUz
+                      ? "Shamol, yomg'ir va suv harorati"
+                      : 'Wind, Rain & Thermal Fluids'}
+                  </span>
                 </div>
 
                 <div className="grid grid-cols-2 gap-2 text-[11px]">
                   <label className="space-y-0.5">
                     <span className="text-slate-400 flex justify-between">
-                      <span>Wind Speed</span>
+                      <span>{isUz ? 'Shamol tezligi' : 'Wind Speed'}</span>
                       <span className="font-mono text-slate-200">{env.windSpeedMps.toFixed(1)} m/s</span>
                     </span>
                     <input
@@ -446,7 +520,7 @@ export default function DamControlDock({
 
                   <label className="space-y-0.5">
                     <span className="text-slate-400 flex justify-between">
-                      <span>Wind Dir</span>
+                      <span>{isUz ? "Shamol yo'nalishi" : 'Wind Dir'}</span>
                       <span className="font-mono text-slate-200">{env.windDirectionDeg.toFixed(0)}°</span>
                     </span>
                     <input
@@ -465,7 +539,7 @@ export default function DamControlDock({
                   <label className="space-y-0.5">
                     <span className="text-slate-400 flex justify-between">
                       <span className="flex items-center gap-1">
-                        <CloudRain className="w-3 h-3" /> Rain
+                        <CloudRain className="w-3 h-3" /> {isUz ? "Yomg'ir" : 'Rain'}
                       </span>
                       <span className="font-mono text-slate-200">{env.rainfallMmH.toFixed(0)} mm/h</span>
                     </span>
@@ -485,7 +559,7 @@ export default function DamControlDock({
                   <label className="space-y-0.5">
                     <span className="text-slate-400 flex justify-between">
                       <span className="flex items-center gap-1">
-                        <Thermometer className="w-3 h-3" /> Water °C
+                        <Thermometer className="w-3 h-3" /> {isUz ? 'Suv °C' : 'Water °C'}
                       </span>
                       <span className="font-mono text-slate-200">{env.waterTemperatureC.toFixed(1)}°C</span>
                     </span>
@@ -512,13 +586,17 @@ export default function DamControlDock({
               <div className="bg-slate-900/90 p-2.5 rounded-lg border border-slate-800 space-y-2">
                 <div className="font-semibold text-emerald-300 flex items-center gap-1.5">
                   <Droplets className="w-3.5 h-3.5" />
-                  <span>Bed Roughness, Evap &amp; Sediment</span>
+                  <span>
+                    {isUz
+                      ? "Tub g'adir-budurligi, bug'lanish va loyqa"
+                      : 'Bed Roughness, Evap & Sediment'}
+                  </span>
                 </div>
 
                 <div className="space-y-1.5 text-[11px]">
                   <label className="block">
                     <span className="text-slate-400 flex justify-between">
-                      <span>Manning n Multiplier</span>
+                      <span>{isUz ? 'Manning n koeffitsiyenti' : 'Manning n Multiplier'}</span>
                       <span className="font-mono text-slate-200">{env.manningMultiplier.toFixed(2)}×</span>
                     </span>
                     <input
@@ -536,7 +614,11 @@ export default function DamControlDock({
 
                   <label className="block">
                     <span className="text-slate-400 flex justify-between">
-                      <span>Turbidity / Suspended Sediment</span>
+                      <span>
+                        {isUz
+                          ? "Loyqalik / muallaq cho'kindi"
+                          : 'Turbidity / Suspended Sediment'}
+                      </span>
                       <span className="font-mono text-slate-200">{(env.turbidity * 100).toFixed(0)}%</span>
                     </span>
                     <input
@@ -562,7 +644,9 @@ export default function DamControlDock({
                         }
                         className="accent-cyan-500"
                       />
-                      <span>Evaporation ({env.evaporationMmDay.toFixed(1)} mm/d)</span>
+                      <span>
+                        {isUz ? "Bug'lanish" : 'Evaporation'} ({env.evaporationMmDay.toFixed(1)} mm/d)
+                      </span>
                     </label>
                     <input
                       type="range"
@@ -583,12 +667,18 @@ export default function DamControlDock({
               <div className="bg-slate-900/90 p-2.5 rounded-lg border border-slate-800 space-y-2">
                 <div className="font-semibold text-amber-300 flex items-center gap-1.5">
                   <Cpu className="w-3.5 h-3.5" />
-                  <span>SWE Solver &amp; Compute Backend</span>
+                  <span>
+                    {isUz
+                      ? 'SWE yechuvchi va hisoblash dvigateli'
+                      : 'SWE Solver & Compute Backend'}
+                  </span>
                 </div>
 
                 <div className="grid grid-cols-2 gap-1.5 text-[11px]">
                   <label className="space-y-0.5">
-                    <span className="text-slate-400 block">Grid Quality</span>
+                    <span className="text-slate-400 block">
+                      {isUz ? "To'r sifati" : 'Grid Quality'}
+                    </span>
                     <select
                       value={cfg.qualityTier}
                       onChange={(e) =>
@@ -605,7 +695,9 @@ export default function DamControlDock({
                   </label>
 
                   <label className="space-y-0.5">
-                    <span className="text-slate-400 block">Compute Backend</span>
+                    <span className="text-slate-400 block">
+                      {isUz ? 'Hisoblash dvigateli' : 'Compute Backend'}
+                    </span>
                     <select
                       value={cfg.enginePreference}
                       onChange={(e) =>
@@ -615,16 +707,22 @@ export default function DamControlDock({
                       }
                       className="w-full bg-slate-950 border border-slate-700 rounded px-1.5 py-1 text-slate-200"
                     >
-                      <option value="auto">Auto (Best Available)</option>
+                      <option value="auto">
+                        {isUz ? 'Avto (eng yaxshisi)' : 'Auto (Best Available)'}
+                      </option>
                       <option value="webgpu">WebGPU TSL Compute</option>
                       <option value="webgl2">WebGL2 Ping-Pong GPU</option>
                       <option value="cpu-worker">CPU Web Worker (f64)</option>
-                      <option value="cpu-sync">CPU Reference (f64)</option>
+                      <option value="cpu-sync">
+                        {isUz ? 'CPU Etalon (f64)' : 'CPU Reference (f64)'}
+                      </option>
                     </select>
                   </label>
 
                   <label className="space-y-0.5">
-                    <span className="text-slate-400 block">Riemann Flux</span>
+                    <span className="text-slate-400 block">
+                      {isUz ? 'Riemann oqimi' : 'Riemann Flux'}
+                    </span>
                     <select
                       value={cfg.numericalScheme}
                       onChange={(e) =>
@@ -634,13 +732,15 @@ export default function DamControlDock({
                       }
                       className="w-full bg-slate-950 border border-slate-700 rounded px-1.5 py-1 text-slate-200"
                     >
-                      <option value="HLLC">HLLC (Shear Contact)</option>
-                      <option value="HLL">HLL (Robust)</option>
+                      <option value="HLLC">HLLC ({isUz ? 'Aniq' : 'Shear Contact'})</option>
+                      <option value="HLL">HLL ({isUz ? 'Barqaror' : 'Robust'})</option>
                     </select>
                   </label>
 
                   <label className="space-y-0.5">
-                    <span className="text-slate-400 block">Spatial Order</span>
+                    <span className="text-slate-400 block">
+                      {isUz ? 'Fazoviy tartib' : 'Spatial Order'}
+                    </span>
                     <select
                       value={cfg.spatialOrder}
                       onChange={(e) =>
@@ -650,15 +750,15 @@ export default function DamControlDock({
                       }
                       className="w-full bg-slate-950 border border-slate-700 rounded px-1.5 py-1 text-slate-200"
                     >
-                      <option value={2}>2nd MUSCL+Minmod</option>
-                      <option value={1}>1st Godunov</option>
+                      <option value={2}>2-chi MUSCL+Minmod</option>
+                      <option value={1}>1-chi Godunov</option>
                     </select>
                   </label>
                 </div>
 
                 <label className="block text-[11px]">
                   <span className="text-slate-400 flex justify-between">
-                    <span>CFL Safety Number</span>
+                    <span>{isUz ? 'CFL xavfsizlik soni' : 'CFL Safety Number'}</span>
                     <span className="font-mono text-slate-200">
                       {cfg.cflNumber.toFixed(2)} (dt={snapshot.lastDtS.toFixed(3)}s, {snapshot.solverStepWallMs.toFixed(1)}ms)
                     </span>
@@ -685,16 +785,16 @@ export default function DamControlDock({
                 <div className="flex flex-wrap gap-1.5">
                   {(
                     [
-                      ['showWaterSurface', 'Water Surface'],
-                      ['showFlowParticles', 'Particles & Spray'],
-                      ['showFoam', 'Spillway Foam'],
-                      ['showBubbles', 'Air Bubbles'],
-                      ['showVelocityVectors', 'Velocity Vectors'],
-                      ['enableReflection', 'Reflection'],
-                      ['enableRefraction', 'Refraction Tint'],
-                      ['underwaterCameraMode', 'Underwater FX'],
-                      ['showDepthHeatmap', 'Depth Heatmap'],
-                      ['showVelocityHeatmap', 'Velocity Heatmap'],
+                      ['showWaterSurface', isUz ? 'Suv yuzasi' : 'Water Surface'],
+                      ['showFlowParticles', isUz ? 'Zarracha va sachrash' : 'Particles & Spray'],
+                      ['showFoam', isUz ? "Ko'pik" : 'Spillway Foam'],
+                      ['showBubbles', isUz ? 'Havo pufaklari' : 'Air Bubbles'],
+                      ['showVelocityVectors', isUz ? 'Tezlik vektorlari' : 'Velocity Vectors'],
+                      ['enableReflection', isUz ? 'Akslanma' : 'Reflection'],
+                      ['enableRefraction', isUz ? 'Sinish rangi' : 'Refraction Tint'],
+                      ['underwaterCameraMode', isUz ? 'Suv osti FX' : 'Underwater FX'],
+                      ['showDepthHeatmap', isUz ? 'Chuqurlik xaritasi' : 'Depth Heatmap'],
+                      ['showVelocityHeatmap', isUz ? 'Tezlik xaritasi' : 'Velocity Heatmap'],
                     ] as Array<[keyof HydroVisualizationFlags, string]>
                   ).map(([key, label]) => (
                     <button
@@ -722,7 +822,7 @@ export default function DamControlDock({
                         : 'bg-slate-950 text-slate-400 border-slate-800'
                     }`}
                   >
-                    <Move className="w-3 h-3" /> Orbit
+                    <Move className="w-3 h-3" /> {isUz ? 'Aylantirish' : 'Orbit'}
                   </button>
                   <button
                     type="button"
@@ -733,7 +833,7 @@ export default function DamControlDock({
                         : 'bg-slate-950 text-slate-400 border-slate-800'
                     }`}
                   >
-                    <MapPin className="w-3 h-3" /> + Gauge (Click Map)
+                    <MapPin className="w-3 h-3" /> {isUz ? "+ Datchik" : '+ Gauge (Click Map)'}
                   </button>
                   <button
                     type="button"
@@ -744,7 +844,7 @@ export default function DamControlDock({
                         : 'bg-slate-950 text-slate-400 border-slate-800'
                     }`}
                   >
-                    <Compass className="w-3 h-3" /> + Transect (2 Clicks)
+                    <Compass className="w-3 h-3" /> {isUz ? '+ Kesim (2 bosish)' : '+ Transect (2 Clicks)'}
                   </button>
                 </div>
               </div>
@@ -752,7 +852,7 @@ export default function DamControlDock({
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-2.5">
                 <div className="bg-slate-900/80 p-2 rounded-lg border border-slate-800">
                   <div className="text-[11px] font-semibold text-amber-300 mb-1">
-                    Virtual Water Gauges ({snapshot.gaugeReadings.length})
+                    {isUz ? 'Virtual suv datchiklari' : 'Virtual Water Gauges'} ({snapshot.gaugeReadings.length})
                   </div>
                   <div className="max-h-28 overflow-y-auto space-y-1 font-mono text-[10px]">
                     {snapshot.gaugeReadings.map((g) => (
@@ -770,7 +870,7 @@ export default function DamControlDock({
                             type="button"
                             onClick={() => handleRemoveGauge(g.id)}
                             className="text-rose-400 hover:text-rose-300"
-                            title="Remove Gauge"
+                            title={isUz ? "Datchikni o'chirish" : 'Remove Gauge'}
                           >
                             <Trash2 className="w-3 h-3" />
                           </button>
@@ -784,7 +884,9 @@ export default function DamControlDock({
 
                 <div className="bg-slate-900/80 p-2 rounded-lg border border-slate-800">
                   <div className="text-[11px] font-semibold text-emerald-300 mb-1">
-                    Cross-Section Discharge Transects (Q = integral h v.n ds)
+                    {isUz
+                      ? 'Ko‘ndalang kesim sarfi (Q = integral h v.n ds)'
+                      : 'Cross-Section Discharge Transects (Q = integral h v.n ds)'}
                   </div>
                   <div className="max-h-28 overflow-y-auto space-y-1 font-mono text-[10px]">
                     {snapshot.crossSectionReadings.map((xs) => (
@@ -809,30 +911,40 @@ export default function DamControlDock({
 
           {activeTab === 'telemetry' && (
             <div className="space-y-2.5 text-xs">
-              <HydroTelemetryCharts history={history} />
+              <HydroTelemetryCharts history={history} uiLang={uiLang} />
 
               <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
                 <div className="bg-slate-900/90 p-2 rounded-lg border border-slate-800 font-mono text-[10px] space-y-0.5">
                   <div className="text-cyan-300 font-sans font-semibold text-[11px] flex items-center gap-1 mb-1">
                     <ShieldCheck className="w-3.5 h-3.5" />
-                    Global Mass Balance &amp; Dam Stability
+                    {isUz
+                      ? "Global massa balansi va to'g'on barqarorligi"
+                      : 'Global Mass Balance & Dam Stability'}
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-slate-400">Current Domain Vol:</span>
+                    <span className="text-slate-400">
+                      {isUz ? 'Joriy hajm:' : 'Current Domain Vol:'}
+                    </span>
                     <span>{(snapshot.massBalance.currentVolumeM3 / 1e6).toFixed(4)} Mm³</span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-slate-400">Expected Vol:</span>
+                    <span className="text-slate-400">
+                      {isUz ? 'Kutilgan hajm:' : 'Expected Vol:'}
+                    </span>
                     <span>{(snapshot.massBalance.expectedVolumeM3 / 1e6).toFixed(4)} Mm³</span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-slate-400">Relative Error:</span>
+                    <span className="text-slate-400">
+                      {isUz ? 'Nisbiy xatolik:' : 'Relative Error:'}
+                    </span>
                     <span className="text-emerald-400 font-bold">
                       {snapshot.massBalance.relativeErrorPct.toFixed(5)} %
                     </span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-slate-400">Dam FOS / Thrust:</span>
+                    <span className="text-slate-400">
+                      {isUz ? "To'g'on FOS / Bosim:" : 'Dam FOS / Thrust:'}
+                    </span>
                     <span>
                       {snapshot.reservoir.factorOfSafety.toFixed(2)} /{' '}
                       {snapshot.reservoir.totalHorizontalThrustMN.toFixed(1)} MN
@@ -843,30 +955,36 @@ export default function DamControlDock({
                 <div className="bg-slate-900/90 p-2 rounded-lg border border-slate-800 font-mono text-[10px] space-y-0.5">
                   <div className="text-amber-300 font-sans font-semibold text-[11px] flex items-center gap-1 mb-1">
                     <Ship className="w-3.5 h-3.5" />
-                    FSI Coupling: USV Boat &amp; Human Swimmer
+                    {isUz ? 'FSI bog‘lanishi: USV va odam' : 'FSI Coupling: USV Boat & Human Swimmer'}
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-slate-400">USV Pos / Draft:</span>
+                    <span className="text-slate-400">
+                      {isUz ? 'USV joylashuv / cho‘kish:' : 'USV Pos / Draft:'}
+                    </span>
                     <span>
                       ({boatState.x.toFixed(1)}, {boatState.z.toFixed(1)}) /{' '}
-                      {(boatState.submergedFraction * 100).toFixed(0)}% sub
+                      {(boatState.submergedFraction * 100).toFixed(0)}%
                     </span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-slate-400">USV Current:</span>
+                    <span className="text-slate-400">
+                      {isUz ? 'USV oqimi:' : 'USV Current:'}
+                    </span>
                     <span>{boatState.localCurrentMps.toFixed(2)} m/s</span>
                   </div>
                   <div className="flex justify-between">
                     <span className="text-slate-400 flex items-center gap-1">
-                      <User className="w-3 h-3" /> Human Buoyancy:
+                      <User className="w-3 h-3" /> {isUz ? 'Suzuvchanlik:' : 'Human Buoyancy:'}
                     </span>
                     <span>
                       {humanState.buoyancyForceN.toFixed(0)} N (
-                      {(humanState.submergedFraction * 100).toFixed(0)}% sub)
+                      {(humanState.submergedFraction * 100).toFixed(0)}%)
                     </span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-slate-400">Human Drag Force:</span>
+                    <span className="text-slate-400">
+                      {isUz ? 'Qarshilik kuchi:' : 'Human Drag Force:'}
+                    </span>
                     <span>{humanState.dragForceN.toFixed(1)} N</span>
                   </div>
                 </div>
@@ -874,7 +992,7 @@ export default function DamControlDock({
                 <div className="bg-slate-900/90 p-2 rounded-lg border border-slate-800 space-y-1.5">
                   <div className="text-emerald-300 font-semibold text-[11px] flex items-center gap-1">
                     <Download className="w-3.5 h-3.5" />
-                    Scientific Exports
+                    {isUz ? 'Ilmiy eksportlar' : 'Scientific Exports'}
                   </div>
                   <div className="flex flex-wrap gap-1.5">
                     <button
@@ -889,14 +1007,14 @@ export default function DamControlDock({
                       onClick={exportJsonSnapshot}
                       className="flex items-center gap-1 px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[10px] border border-slate-700"
                     >
-                      <FileJson className="w-3 h-3 text-cyan-400" /> Snapshot JSON
+                      <FileJson className="w-3 h-3 text-cyan-400" /> {isUz ? 'Kadr JSON' : 'Snapshot JSON'}
                     </button>
                     <button
                       type="button"
                       onClick={exportJsonConfig}
                       className="flex items-center gap-1 px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[10px] border border-slate-700"
                     >
-                      <FileJson className="w-3 h-3 text-blue-400" /> Config
+                      <FileJson className="w-3 h-3 text-blue-400" /> {isUz ? 'Sozlama' : 'Config'}
                     </button>
                     <button
                       type="button"
@@ -910,21 +1028,21 @@ export default function DamControlDock({
                       onClick={() => exportEsriGrid('depth')}
                       className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[10px] border border-slate-700 font-mono"
                     >
-                      ASC Depth
+                      {isUz ? 'ASC Chuqurlik' : 'ASC Depth'}
                     </button>
                     <button
                       type="button"
                       onClick={() => exportEsriGrid('speed')}
                       className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[10px] border border-slate-700 font-mono"
                     >
-                      ASC Speed
+                      {isUz ? 'ASC Tezlik' : 'ASC Speed'}
                     </button>
                     <button
                       type="button"
                       onClick={() => exportEsriGrid('max_depth')}
                       className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[10px] border border-slate-700 font-mono"
                     >
-                      ASC MaxFlood
+                      {isUz ? 'ASC MaksToshqin' : 'ASC MaxFlood'}
                     </button>
                   </div>
                 </div>
@@ -935,14 +1053,34 @@ export default function DamControlDock({
           {activeTab === 'camera' && (
             <div className="flex flex-col gap-2.5 text-xs">
               <div className="flex items-center gap-2 flex-wrap">
-                <span className="font-semibold text-slate-400 mr-1">Camera Presets:</span>
+                <span className="font-semibold text-slate-400 mr-1">
+                  {isUz ? 'Kamera rakurslari:' : 'Camera Presets:'}
+                </span>
                 {[
-                  { id: 'overview' as CameraPresetId, label: 'Reference Overview' },
-                  { id: 'crest' as CameraPresetId, label: 'Dam Crest Road' },
-                  { id: 'sluice' as CameraPresetId, label: 'Sluice Jet Close-up' },
-                  { id: 'upstream' as CameraPresetId, label: 'Upstream Headwaters' },
-                  { id: 'cross_section' as CameraPresetId, label: 'Hydraulic Cross-Section' },
-                  { id: 'underwater' as CameraPresetId, label: 'Underwater Tailrace' },
+                  {
+                    id: 'overview' as CameraPresetId,
+                    label: isUz ? 'Umumiy ko‘rinish' : 'Reference Overview',
+                  },
+                  {
+                    id: 'crest' as CameraPresetId,
+                    label: isUz ? "To'g'on usti yo'li" : 'Dam Crest Road',
+                  },
+                  {
+                    id: 'sluice' as CameraPresetId,
+                    label: isUz ? 'Shlyuz yaqindan' : 'Sluice Jet Close-up',
+                  },
+                  {
+                    id: 'upstream' as CameraPresetId,
+                    label: isUz ? 'Yuqori oqim' : 'Upstream Headwaters',
+                  },
+                  {
+                    id: 'cross_section' as CameraPresetId,
+                    label: isUz ? 'Gidravlik kesim' : 'Hydraulic Cross-Section',
+                  },
+                  {
+                    id: 'underwater' as CameraPresetId,
+                    label: isUz ? 'Suv osti pastki qism' : 'Underwater Tailrace',
+                  },
                 ].map((cam) => (
                   <button
                     key={cam.id}
@@ -965,41 +1103,43 @@ export default function DamControlDock({
               </div>
 
               <div className="flex items-center gap-2 flex-wrap pt-1.5 border-t border-slate-800">
-                <span className="font-semibold text-slate-400 mr-1">Physical Scenarios:</span>
+                <span className="font-semibold text-slate-400 mr-1">
+                  {isUz ? 'Fizik ssenariylar:' : 'Physical Scenarios:'}
+                </span>
                 <button
                   type="button"
                   onClick={() => handleApplyScenario('photo_match')}
                   className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-200 border border-slate-700"
                 >
-                  Photo Match (66m + 75% Sluice)
+                  {isUz ? 'Foto moslik (66m + 75% shlyuz)' : 'Photo Match (66m + 75% Sluice)'}
                 </button>
                 <button
                   type="button"
                   onClick={() => handleApplyScenario('monsoon_flood')}
                   className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[11px] text-amber-300 border border-slate-700"
                 >
-                  Monsoon Flood Surge
+                  {isUz ? 'Kuchli toshqin to‘lqini' : 'Monsoon Flood Surge'}
                 </button>
                 <button
                   type="button"
                   onClick={() => handleApplyScenario('evacuation')}
                   className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[11px] text-cyan-300 border border-slate-700"
                 >
-                  Full Discharge Evacuation
+                  {isUz ? "To'liq suv chiqarish" : 'Full Discharge Evacuation'}
                 </button>
                 <button
                   type="button"
                   onClick={() => handleApplyScenario('dambreak_surge')}
                   className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[11px] text-rose-300 border border-slate-700"
                 >
-                  High-Pool Instant Release (75m)
+                  {isUz ? 'Yuqori satxdan tezkor ochish (75m)' : 'High-Pool Instant Release (75m)'}
                 </button>
                 <button
                   type="button"
                   onClick={() => handleApplyScenario('low_flow')}
                   className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[11px] text-emerald-300 border border-slate-700"
                 >
-                  Steady Low Flow (58m)
+                  {isUz ? 'Barqaror past oqim (58m)' : 'Steady Low Flow (58m)'}
                 </button>
               </div>
             </div>

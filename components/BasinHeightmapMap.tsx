@@ -347,6 +347,39 @@ export default function BasinHeightmapMap({
                   strokeWidth={road.isBridge ? 1.4 : 0.7}
                 />
               ))}
+              {!compact &&
+                infraPlan.intersections
+                  .filter((inter) => inter.hasTrafficSignal)
+                  .map((inter) => (
+                    <circle
+                      key={inter.id}
+                      cx={toSvgX(inter.x)}
+                      cy={toSvgY(inter.z)}
+                      r={1.1}
+                      fill="#fbbf24"
+                      fillOpacity={0.75}
+                    />
+                  ))}
+              {infraPlan.evacuationShelters.map((sh) => (
+                <g key={sh.id}>
+                  <circle
+                    cx={toSvgX(sh.x)}
+                    cy={toSvgY(sh.z)}
+                    r={compact ? 2.1 : 3.2}
+                    fill="rgba(16,185,129,0.28)"
+                    stroke="#10b981"
+                    strokeWidth={0.9}
+                  />
+                  {!compact && (
+                    <circle
+                      cx={toSvgX(sh.x)}
+                      cy={toSvgY(sh.z)}
+                      r={1.1}
+                      fill="#34d399"
+                    />
+                  )}
+                </g>
+              ))}
               {!compact && (
                 <>
                   <text

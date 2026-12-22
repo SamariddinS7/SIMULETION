@@ -230,6 +230,9 @@ function prepareMaterial(
       cloned.depthWrite = true;
       cloned.alphaTest = Math.max(cloned.alphaTest || 0, spec.category === 'grass' ? 0.32 : 0.36);
       cloned.roughness = Math.max(cloned.roughness, 0.72);
+    } else if (spec.category === 'cliff') {
+      cloned.side = THREE.DoubleSide;
+      cloned.roughness = Math.max(0.68, cloned.roughness);
     } else {
       cloned.roughness = Math.max(0.58, cloned.roughness);
     }
@@ -292,7 +295,9 @@ function extractNormalizedVariantGroups(
   const groups: NormalizedVariantGroup[] = [];
   const matCache = new Map<THREE.Material, THREE.Material>();
 
-  const allCandidates = root.children.length > 0 ? root.children : [root];
+  const rawChildren = root.children.length > 0 ? root.children : [root];
+  const nonLodChildren = rawChildren.filter((c) => !/_lod[1-9]\b/i.test(c.name || ''));
+  const allCandidates = nonLodChildren.length > 0 ? nonLodChildren : rawChildren;
   const maxVars = spec.maxVariants ?? 4;
   const candidates = allCandidates.slice(0, maxVars);
 
@@ -356,15 +361,22 @@ function extractNormalizedVariantGroups(
     _box.getSize(_size);
     _box.getCenter(_center);
 
+    const maxHoriz = Math.max(_size.x, _size.z, 0.001);
+    const isRockOrCliff = spec.category === 'rock' || spec.category === 'cliff';
     const refExtent = spec.isHorizontalLog
-      ? Math.max(_size.x, _size.z, 0.001)
-      : Math.max(_size.y, 0.001);
+      ? maxHoriz
+      : isRockOrCliff
+        ? Math.max(_size.y, maxHoriz * 0.72, 0.001)
+        : Math.max(_size.y, 0.001);
     const normFactor = spec.targetMetricSize / refExtent;
+    const rawYAspect = _size.y / maxHoriz;
+    const yBoost =
+      isRockOrCliff && rawYAspect < 0.64 ? Math.min(3.2, 0.64 / Math.max(rawYAspect, 0.05)) : 1.0;
 
     const parts: VariantPart[] = [];
     for (const part of rawParts) {
       part.geo.translate(-_center.x, -_box.min.y, -_center.z);
-      part.geo.scale(normFactor, normFactor, normFactor);
+      part.geo.scale(normFactor, normFactor * yBoost, normFactor);
       part.geo.computeBoundingBox();
       part.geo.computeBoundingSphere();
       geometriesToDispose.add(part.geo);
@@ -473,7 +485,9 @@ function buildMapWidePlacementCells(scenario: ScenarioDefinition): {
     if (!Number.isFinite(y) || y < 0.45 || slope > maxSlopeAllowed) return false;
 
     const scale = randRange(rng, scaleMin, scaleMax);
-    const groundedY = y - scale * spec.targetMetricSize * spec.sinkRatio * 0.28;
+    const effectiveSink =
+      spec.category === 'rock' ? Math.min(0.10, spec.sinkRatio) : spec.sinkRatio;
+    const groundedY = y - scale * spec.targetMetricSize * effectiveSink * 0.22;
 
     pushInstance(
       id,

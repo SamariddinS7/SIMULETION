@@ -17,7 +17,8 @@ import {
   stepUsv,
 } from './robotics';
 import { buildConfigurableObstacles, SCENARIOS } from './scenarios';
-import { createInitialWorldLife, stepWorldLife } from './worldLife';
+import { RoadHitInfo } from './worldInfrastructure';
+import { createInitialWorldLife, RoadblockSpec, stepWorldLife } from './worldLife';
 import {
   HumanAgentState,
   HydrologicalScenarioId,
@@ -141,6 +142,8 @@ export function createInitialSimulation(config: MissionConfig): SimulationState 
     effectiveCurrentSpeedMps,
     effectiveTurbidity,
     worldLife,
+    roadblocks: [],
+    manualEvacuation: false,
     rescueQueue: [],
     rescuedSurvivors: [],
   };
@@ -949,7 +952,10 @@ function stepSimulationSingle(
     dt,
     landslide.floodWaterRiseM,
     landslide.active,
-    state.hydrologicalMode
+    state.hydrologicalMode,
+    activeScenario.obstacles.map((o) => ({ x: o.x, z: o.z, radiusM: o.radius })),
+    state.roadblocks,
+    state.manualEvacuation
   );
   if (!state.worldLife.evacuationActive && nextWorldLife.evacuationActive) {
     events.unshift(
@@ -1204,3 +1210,163 @@ export function computeMissionMetrics(state: SimulationState): MissionMetrics {
     commsFallbackCount: state.commsFallbackCount,
   };
 }
+
+export function toggleRoadblockAt(
+  state: SimulationState,
+  hit: RoadHitInfo
+): { state: SimulationState; closed: boolean } {
+  const existingIdx = state.roadblocks.findIndex(
+    (rb) =>
+      rb.roadId === hit.roadId &&
+      (hit.isBridge || Math.hypot(rb.x - hit.x, rb.z - hit.z) <= 34)
+  );
+
+  if (existingIdx >= 0) {
+    const nextBlocks = state.roadblocks.filter((_, i) => i !== existingIdx);
+    const nextLife = stepWorldLife(
+      state.worldLife,
+      state.scenario,
+      state.config,
+      state.timeS,
+      0.05,
+      state.landslide.floodWaterRiseM,
+      state.landslide.active,
+      state.hydrologicalMode,
+      state.scenario.obstacles.map((o) => ({ x: o.x, z: o.z, radiusM: o.radius })),
+      nextBlocks,
+      state.manualEvacuation
+    );
+    return {
+      closed: false,
+      state: {
+        ...state,
+        roadblocks: nextBlocks,
+        worldLife: nextLife,
+        events: [
+          makeEvent(
+            state.timeS,
+            'SYSTEM',
+            'info',
+            hit.isBridge ? 'Ko‘prik harakati ochildi' : 'Yo‘l to‘sig‘i olindi',
+            `${hit.roadId} qayta ochildi va transport oqimi tiklandi.`
+          ),
+          ...state.events,
+        ].slice(0, 60),
+      },
+    };
+  }
+
+  const nextBlock: RoadblockSpec = {
+    id: `rb-${hit.roadId}-${Math.round(hit.x)}-${Math.round(hit.z)}`,
+    roadId: hit.roadId,
+    kind: hit.kind,
+    isBridge: hit.isBridge,
+    x: hit.x,
+    y: hit.y,
+    z: hit.z,
+    yawRad: hit.yawRad,
+    widthM: hit.widthM,
+    radiusM: hit.isBridge ? 18 : 15,
+    createdAtS: state.timeS,
+  };
+  const nextBlocks = [...state.roadblocks, nextBlock];
+  const nextLife = stepWorldLife(
+    state.worldLife,
+    state.scenario,
+    state.config,
+    state.timeS,
+    0.05,
+    state.landslide.floodWaterRiseM,
+    state.landslide.active,
+    state.hydrologicalMode,
+    state.scenario.obstacles.map((o) => ({ x: o.x, z: o.z, radiusM: o.radius })),
+    nextBlocks,
+    state.manualEvacuation
+  );
+
+  return {
+    closed: true,
+    state: {
+      ...state,
+      roadblocks: nextBlocks,
+      worldLife: nextLife,
+      events: [
+        makeEvent(
+          state.timeS,
+          'SYSTEM',
+          'warning',
+          hit.isBridge ? 'Ko‘prik yopildi — Aylanma yo‘l faol' : 'Yo‘l yopildi — To‘siq o‘rnatildi',
+          `${hit.roadId} da favqulodda to‘siq o‘rnatildi; yaqin transport aylanma yo‘nalishga o‘tkazildi.`
+        ),
+        ...state.events,
+      ].slice(0, 60),
+    },
+  };
+}
+
+export function clearRoadblocks(state: SimulationState): SimulationState {
+  if (state.roadblocks.length === 0) return state;
+  const nextLife = stepWorldLife(
+    state.worldLife,
+    state.scenario,
+    state.config,
+    state.timeS,
+    0.05,
+    state.landslide.floodWaterRiseM,
+    state.landslide.active,
+    state.hydrologicalMode,
+    state.scenario.obstacles.map((o) => ({ x: o.x, z: o.z, radiusM: o.radius })),
+    [],
+    state.manualEvacuation
+  );
+  return {
+    ...state,
+    roadblocks: [],
+    worldLife: nextLife,
+    events: [
+      makeEvent(
+        state.timeS,
+        'SYSTEM',
+        'info',
+        'Barcha yo‘l to‘siqlari olib tashlandi',
+        'Shahar va ko‘prik yo‘llari to‘liq ochildi.'
+      ),
+      ...state.events,
+    ].slice(0, 60),
+  };
+}
+
+export function toggleManualEvacuation(state: SimulationState): SimulationState {
+  const nextEvac = !state.manualEvacuation;
+  const nextLife = stepWorldLife(
+    state.worldLife,
+    state.scenario,
+    state.config,
+    state.timeS,
+    0.05,
+    state.landslide.floodWaterRiseM,
+    state.landslide.active,
+    state.hydrologicalMode,
+    state.scenario.obstacles.map((o) => ({ x: o.x, z: o.z, radiusM: o.radius })),
+    state.roadblocks,
+    nextEvac
+  );
+  return {
+    ...state,
+    manualEvacuation: nextEvac,
+    worldLife: nextLife,
+    events: [
+      makeEvent(
+        state.timeS,
+        'SYSTEM',
+        nextEvac ? 'warning' : 'info',
+        nextEvac ? 'Favqulodda evakuatsiya e’lon qilindi' : 'Evakuatsiya rejimi to‘xtatildi',
+        nextEvac
+          ? 'Shahar aholisi va kurort mehmonlari xavfsiz boshpanalarga yo‘naltirilmoqda.'
+          : 'Shahar va kurort harakati odatiy holatga qaytdi.'
+      ),
+      ...state.events,
+    ].slice(0, 60),
+  };
+}
+

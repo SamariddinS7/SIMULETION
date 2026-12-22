@@ -967,8 +967,46 @@ export function macroTerrainHeightAt(
 // Synchronized Stretched Macro Terrain Grid & Exact Barycentric Triangle Sampler
 // Guarantees 3D terrain mesh vertices and tree/rock ground heights match 1:1
 // ============================================================================
-export const MACRO_TERRAIN_SEG_X = 400;
-export const MACRO_TERRAIN_SEG_Z = 280;
+export const MACRO_TERRAIN_SEG_X = 440;
+export const MACRO_TERRAIN_SEG_Z = 340;
+
+export const TOWN_TERRACE_COL_XS = [-430, -290, -150, -10, 130, 270, 410] as const;
+export const TOWN_TERRACE_ROW_OFFSETS = [340, 430, 520, 610, 700, 790] as const;
+export const SOIL_BELOW_ASPHALT_M = 0.15;
+
+export interface TownBlockTerrace {
+  id: string;
+  district: 'north_town' | 'south_town';
+  cx: number;
+  rz: number;
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  centerX: number;
+  centerZ: number;
+  /** Optional non-rectangular polygonal footprint in world XZ */
+  polygonVertices?: Vec2[];
+  /** Exact flat finished concrete/asphalt grade Y (soil sits at gradeY - SOIL_BELOW_ASPHALT_M) */
+  gradeY: number;
+}
+
+export interface TownTerracePlan {
+  north: TownBlockTerrace[];
+  south: TownBlockTerrace[];
+  northFlatY: number;
+  southFlatY: number;
+  /** Node heights at the 7x6 intersections (uniform flat district elevation) */
+  northNodeY: number[][];
+  southNodeY: number[][];
+  czMid: number;
+  northRowZs: number[];
+  southRowZs: number[];
+  northEnvelope: Vec2[];
+  southEnvelope: Vec2[];
+}
+
+const TOWN_TERRACE_CACHE = new Map<ScenarioDefinition['id'], TownTerracePlan>();
 
 function buildDenseAxis(
   minVal: number,
@@ -1009,7 +1047,8 @@ export const MACRO_TERRAIN_XS: Float32Array = buildDenseAxis(
     1.0 +
     18.0 * Math.exp(-(x * x) / (155 * 155)) +
     16.0 * Math.exp(-((x + 2045) * (x + 2045)) / (190 * 190)) +
-    3.2 * Math.exp(-((x - 760) * (x - 760)) / (440 * 440))
+    5.5 * Math.exp(-((x + 20) * (x + 20)) / (520 * 520)) +
+    4.2 * Math.exp(-((x - 760) * (x - 760)) / (440 * 440))
 );
 
 export const MACRO_TERRAIN_ZS: Float32Array = buildDenseAxis(
@@ -1019,8 +1058,349 @@ export const MACRO_TERRAIN_ZS: Float32Array = buildDenseAxis(
   (z) =>
     1.0 +
     15.0 * Math.exp(-(z * z) / (125 * 125)) +
-    10.0 * Math.exp(-((z + 120) * (z + 120)) / (240 * 240))
+    10.0 * Math.exp(-((z + 120) * (z + 120)) / (240 * 240)) +
+    6.2 * Math.exp(-((z + 565) * (z + 565)) / (300 * 300)) +
+    6.2 * Math.exp(-((z - 565) * (z - 565)) / (300 * 300))
 );
+
+export function isPointInPolygonXZ(x: number, z: number, poly: readonly Vec2[]): boolean {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const xi = poly[i].x;
+    const zi = poly[i].z;
+    const xj = poly[j].x;
+    const zj = poly[j].z;
+    const intersect = zi > z !== zj > z && x < ((xj - xi) * (z - zi)) / (zj - zi + 1e-12) + xi;
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
+
+function minDistanceToPolygonEdges(x: number, z: number, poly: readonly Vec2[]): number {
+  let minDistSq = Infinity;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const ax = poly[j].x;
+    const az = poly[j].z;
+    const bx = poly[i].x;
+    const bz = poly[i].z;
+    const dx = bx - ax;
+    const dz = bz - az;
+    const lenSq = dx * dx + dz * dz;
+    let dSq: number;
+    if (lenSq < 1e-6) {
+      dSq = (x - ax) * (x - ax) + (z - az) * (z - az);
+    } else {
+      const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / lenSq));
+      const qx = ax + dx * t;
+      const qz = az + dz * t;
+      dSq = (x - qx) * (x - qx) + (z - qz) * (z - qz);
+    }
+    if (dSq < minDistSq) minDistSq = dSq;
+  }
+  return Math.sqrt(minDistSq);
+}
+
+export function getTownTerracePlan(scenario: ScenarioDefinition): TownTerracePlan {
+  const cached = TOWN_TERRACE_CACHE.get(scenario.id);
+  if (cached) return cached;
+
+  const czMid = macroRiverCenterZ(0, scenario.id);
+  const northRowZs = TOWN_TERRACE_ROW_OFFSETS.map((off) => czMid - off);
+  const southRowZs = TOWN_TERRACE_ROW_OFFSETS.map((off) => czMid + off);
+
+  // Asymmetric organic polygonal plateau footprints (non-rectangular city silhouettes)
+  // Sized with ~28m flat embankment shoulder outside every polygonal block & outer ring boulevard
+  const northEnvelope: Vec2[] = [
+    { x: -468, z: northRowZs[0] + 32 },
+    { x: -468, z: northRowZs[3] + 18 },
+    { x: -454, z: northRowZs[3] - 28 },
+    { x: -332, z: northRowZs[4] - 26 },
+    { x: -292, z: northRowZs[5] - 36 },
+    { x: 264, z: northRowZs[5] - 36 },
+    { x: 312, z: northRowZs[4] - 26 },
+    { x: 444, z: northRowZs[3] + 16 },
+    { x: 448, z: northRowZs[0] + 32 },
+    { x: 140, z: northRowZs[0] + 34 },
+    { x: -290, z: northRowZs[0] + 32 },
+  ];
+
+  const southEnvelope: Vec2[] = [
+    { x: -468, z: southRowZs[0] - 32 },
+    { x: -290, z: southRowZs[0] - 32 },
+    { x: 135, z: southRowZs[0] - 34 },
+    { x: 448, z: southRowZs[0] - 32 },
+    { x: 448, z: southRowZs[3] - 12 },
+    { x: 438, z: southRowZs[3] + 24 },
+    { x: 312, z: southRowZs[4] + 26 },
+    { x: 264, z: southRowZs[5] + 36 },
+    { x: -292, z: southRowZs[5] + 36 },
+    { x: -332, z: southRowZs[4] + 26 },
+    { x: -454, z: southRowZs[2] + 28 },
+    { x: -468, z: southRowZs[2] - 12 },
+  ];
+
+  // Each city district sits on its own perfectly horizontal flat plateau (mean foothill elevation, min 18m)
+  const computeDistrictFlatY = (rowZs: number[]): number => {
+    let sum = 0;
+    let count = 0;
+    for (let r = 0; r < rowZs.length; r++) {
+      for (let c = 0; c < TOWN_TERRACE_COL_XS.length; c++) {
+        sum += Math.max(2.0, macroTerrainHeightAt(TOWN_TERRACE_COL_XS[c], rowZs[r], scenario));
+        count++;
+      }
+    }
+    const avg = count > 0 ? sum / count : 18.0;
+    return Math.max(18.0, Math.round(avg * 10) / 10);
+  };
+
+  const northFlatY = computeDistrictFlatY(northRowZs);
+  const southFlatY = computeDistrictFlatY(southRowZs);
+
+  const northNodeY = northRowZs.map(() => TOWN_TERRACE_COL_XS.map(() => northFlatY));
+  const southNodeY = southRowZs.map(() => TOWN_TERRACE_COL_XS.map(() => southFlatY));
+
+  const buildPolygonalBlockVerts = (
+    district: 'north_town' | 'south_town',
+    cx: number,
+    rz: number,
+    x0: number,
+    x1: number,
+    minZ: number,
+    maxZ: number
+  ): Vec2[] => {
+    const lx0 = x0 + 6.8;
+    const lx1 = x1 - 6.8;
+    const lz0 = minZ + 6.8;
+    const lz1 = maxZ - 6.8;
+    const inset = 22;
+
+    if (district === 'north_town') {
+      // North Town chamfered polygonal perimeter blocks hugging curved outer ring boulevard
+      if (cx === 0 && rz === 3) {
+        return [
+          { x: lx0, z: lz1 },
+          { x: lx1, z: lz1 },
+          { x: lx1, z: lz0 },
+          { x: lx0 + 48, z: lz0 + 18 },
+          { x: lx0, z: lz0 + 38 },
+        ];
+      }
+      if (cx === 1 && rz === 4) {
+        return [
+          { x: lx0 + 18, z: lz1 },
+          { x: lx1, z: lz1 },
+          { x: lx1, z: lz0 },
+          { x: lx0 + 42, z: lz0 + 12 },
+        ];
+      }
+      if (cx === 4 && rz === 4) {
+        return [
+          { x: lx0, z: lz1 },
+          { x: lx1 - 18, z: lz1 },
+          { x: lx1 - 44, z: lz0 + 14 },
+          { x: lx0, z: lz0 },
+        ];
+      }
+      if (cx === 5 && rz === 2) {
+        return [
+          { x: lx0, z: lz1 },
+          { x: lx1, z: lz1 },
+          { x: lx1 - 24, z: lz0 + 22 },
+          { x: lx0, z: lz0 },
+        ];
+      }
+      if ((cx === 0 && rz === 0) || (cx === 5 && rz === 0)) {
+        return [
+          { x: lx0 + (cx === 0 ? 18 : 0), z: lz1 },
+          { x: lx1 - (cx === 5 ? 18 : 0), z: lz1 },
+          { x: lx1, z: lz1 - 24 },
+          { x: lx1, z: lz0 },
+          { x: lx0, z: lz0 },
+          { x: lx0, z: lz1 - 24 },
+        ];
+      }
+    } else {
+      // South Town asymmetric polygonal perimeter blocks
+      if (cx === 0 && rz === 2) {
+        return [
+          { x: lx0, z: lz0 },
+          { x: lx1, z: lz0 },
+          { x: lx1, z: lz1 },
+          { x: lx0 + 44, z: lz1 - 18 },
+        ];
+      }
+      if (cx === 1 && rz === 4) {
+        return [
+          { x: lx0 + 24, z: lz0 },
+          { x: lx1, z: lz0 },
+          { x: lx1, z: lz1 },
+          { x: lx0 + 46, z: lz1 - 12 },
+        ];
+      }
+      if (cx === 5 && rz === 3) {
+        return [
+          { x: lx0, z: lz0 },
+          { x: lx1 - 16, z: lz0 },
+          { x: lx1 - 46, z: lz1 - 18 },
+          { x: lx0, z: lz1 },
+        ];
+      }
+      if (cx === 4 && rz === 4) {
+        return [
+          { x: lx0, z: lz0 },
+          { x: lx1 - 20, z: lz0 },
+          { x: lx1 - 44, z: lz1 - 16 },
+          { x: lx0, z: lz1 },
+        ];
+      }
+    }
+
+    // Chamfer central plaza/park corners so blocks aren't harsh sharp boxes
+    if ((cx === 2 && rz === 0) || (cx === 3 && rz === 2)) {
+      return [
+        { x: lx0 + inset, z: lz0 },
+        { x: lx1 - inset, z: lz0 },
+        { x: lx1, z: lz0 + inset },
+        { x: lx1, z: lz1 - inset },
+        { x: lx1 - inset, z: lz1 },
+        { x: lx0 + inset, z: lz1 },
+        { x: lx0, z: lz1 - inset },
+        { x: lx0, z: lz0 + inset },
+      ];
+    }
+
+    return [
+      { x: lx0, z: lz0 },
+      { x: lx1, z: lz0 },
+      { x: lx1, z: lz1 },
+      { x: lx0, z: lz1 },
+    ];
+  };
+
+  const buildBlocks = (
+    district: 'north_town' | 'south_town',
+    rowZs: number[],
+    flatY: number
+  ): TownBlockTerrace[] => {
+    const blocks: TownBlockTerrace[] = [];
+    for (let cx = 0; cx < TOWN_TERRACE_COL_XS.length - 1; cx++) {
+      const x0 = TOWN_TERRACE_COL_XS[cx];
+      const x1 = TOWN_TERRACE_COL_XS[cx + 1];
+      for (let rz = 0; rz < rowZs.length - 1; rz++) {
+        // Omit outer corners asymmetrically for organic non-rectangular city silhouette
+        if (district === 'north_town') {
+          if ((cx === 0 && rz === 4) || (cx === 5 && rz === 4) || (cx === 5 && rz === 3)) {
+            continue;
+          }
+        } else {
+          if ((cx === 0 && rz === 4) || (cx === 0 && rz === 3) || (cx === 5 && rz === 4)) {
+            continue;
+          }
+        }
+
+        const zA = rowZs[rz];
+        const zB = rowZs[rz + 1];
+        const minZ = Math.min(zA, zB);
+        const maxZ = Math.max(zA, zB);
+        const polygonVertices = buildPolygonalBlockVerts(district, cx, rz, x0, x1, minZ, maxZ);
+        blocks.push({
+          id: `terrace-${district}-${cx}-${rz}`,
+          district,
+          cx,
+          rz,
+          minX: x0,
+          maxX: x1,
+          minZ,
+          maxZ,
+          centerX: (x0 + x1) * 0.5,
+          centerZ: (minZ + maxZ) * 0.5,
+          polygonVertices,
+          gradeY: flatY,
+        });
+      }
+    }
+    return blocks;
+  };
+
+  const plan: TownTerracePlan = {
+    north: buildBlocks('north_town', northRowZs, northFlatY),
+    south: buildBlocks('south_town', southRowZs, southFlatY),
+    northFlatY,
+    southFlatY,
+    northNodeY,
+    southNodeY,
+    czMid,
+    northRowZs,
+    southRowZs,
+    northEnvelope,
+    southEnvelope,
+  };
+  TOWN_TERRACE_CACHE.set(scenario.id, plan);
+  return plan;
+}
+
+/**
+ * Evaluates the flat horizontal town plateau elevation (asphalt/concrete top level)
+ * inside either polygonal town district. Returns null outside the feathered embankment envelope.
+ */
+export function sampleSteppedTownGrade(
+  x: number,
+  z: number,
+  plan: TownTerracePlan
+): { gradeY: number; weight: number } | null {
+  const featherWidthM = 52;
+  const evalPolyDistrict = (
+    poly: readonly Vec2[],
+    flatY: number
+  ): { gradeY: number; weight: number } | null => {
+    if (isPointInPolygonXZ(x, z, poly)) {
+      return { gradeY: flatY, weight: 1.0 };
+    }
+    const dist = minDistanceToPolygonEdges(x, z, poly);
+    if (dist >= featherWidthM) return null;
+    const weight = 1 - smoothstep(0, featherWidthM, dist);
+    if (weight <= 0.001) return null;
+    return { gradeY: flatY, weight };
+  };
+
+  return (
+    evalPolyDistrict(plan.northEnvelope, plan.northFlatY) ??
+    evalPolyDistrict(plan.southEnvelope, plan.southFlatY)
+  );
+}
+
+function applyCoastalSandGrading(
+  heights: Float32Array,
+  xs: Float32Array,
+  zs: Float32Array,
+  scenario: ScenarioDefinition
+): void {
+  const cols = xs.length;
+  const rows = zs.length;
+  for (let iz = 0; iz < rows; iz++) {
+    const z = zs[iz];
+    const absZ = Math.abs(z);
+    if (absZ < 540 || absZ > 1600) continue;
+    const coastX = macroCoastlineX(z, scenario.id);
+    const zBlend =
+      smoothstep(540, 610, absZ) * (1 - smoothstep(1530, 1600, absZ));
+    if (zBlend <= 0.001) continue;
+
+    // Gentle flat coastal promenade band inland from the shoreline (coastX - 88 .. coastX - 2)
+    const rowOff = iz * cols;
+    for (let ix = 0; ix < cols; ix++) {
+      const x = xs[ix];
+      const rel = x - coastX;
+      if (rel < -98 || rel > 4) continue;
+      const xBlend = smoothstep(-98, -78, rel) * (1 - smoothstep(-10, 4, rel));
+      const w = zBlend * xBlend;
+      if (w <= 0.001) continue;
+      const idx = rowOff + ix;
+      const targetSandY = rel < -38 ? 3.2 : 2.1;
+      heights[idx] = heights[idx] * (1 - w) + Math.min(heights[idx], targetSandY - SOIL_BELOW_ASPHALT_M) * w;
+    }
+  }
+}
 
 export interface MacroTerrainGrid {
   segX: number;
@@ -1041,12 +1421,31 @@ export function getMacroTerrainGrid(scenario: ScenarioDefinition): MacroTerrainG
   const cols = segX + 1;
   const rows = segZ + 1;
   const heights = new Float32Array(cols * rows);
+  const terracePlan = getTownTerracePlan(scenario);
 
   for (let iz = 0; iz < rows; iz++) {
     const z = MACRO_TERRAIN_ZS[iz];
     const rowOffset = iz * cols;
     for (let ix = 0; ix < cols; ix++) {
       heights[rowOffset + ix] = macroTerrainHeightAt(MACRO_TERRAIN_XS[ix], z, scenario);
+    }
+  }
+
+  // Smooth coastal promenade sand bed first so town terraces are never undercut at the east edge
+  applyCoastalSandGrading(heights, MACRO_TERRAIN_XS, MACRO_TERRAIN_ZS, scenario);
+
+  // Apply stepped flat urban block & road corridor grading (soil strictly 0.15m below grade)
+  for (let iz = 0; iz < rows; iz++) {
+    const z = MACRO_TERRAIN_ZS[iz];
+    const rowOffset = iz * cols;
+    for (let ix = 0; ix < cols; ix++) {
+      const x = MACRO_TERRAIN_XS[ix];
+      const tSample = sampleSteppedTownGrade(x, z, terracePlan);
+      if (tSample) {
+        const gradedSoilY = tSample.gradeY - SOIL_BELOW_ASPHALT_M;
+        const idx = rowOffset + ix;
+        heights[idx] = heights[idx] * (1 - tSample.weight) + gradedSoilY * tSample.weight;
+      }
     }
   }
 

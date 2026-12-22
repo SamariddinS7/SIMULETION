@@ -784,16 +784,16 @@ export function buildObstacleModel(obs: Obstacle): THREE.Group {
     const baseSeed = obs.id.split('').reduce((acc, ch) => acc + ch.charCodeAt(0), 101);
     for (let i = 0; i < 4; i++) {
       const rGeo = buildFluvialBoulderGeometry(baseSeed + i * 29, 2, 1.05);
-      const scaleFactor = obs.radius * (0.76 - i * 0.12);
+      const scaleFactor = obs.radius * (0.74 - i * 0.11);
       const rock = new THREE.Mesh(rGeo, rockMat);
       rock.scale.set(
-        scaleFactor * 1.12,
-        Math.max(0.55, obs.height * (0.48 - i * 0.07)),
+        scaleFactor * 1.06,
+        Math.max(obs.height * (0.72 - i * 0.06), scaleFactor * 0.78),
         scaleFactor * 0.96
       );
       rock.position.set(
         (i - 1.4) * 0.62,
-        0.12 + (i === 0 ? 0.14 : (i % 2) * 0.08),
+        0.26 + (i === 0 ? 0.18 : (i % 2) * 0.10),
         (i === 0 ? 0 : i % 2 === 0 ? 0.52 : -0.5)
       );
       // Orient rounded upstream nose toward incoming -X flow

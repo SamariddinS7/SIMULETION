@@ -18,6 +18,7 @@ import {
   WOODY_STRIDE,
 } from '../sim/vegetation';
 import { ScenarioDefinition } from '../sim/types';
+import { isInsideUrbanOrCoastalInfrastructure } from '../sim/worldInfrastructure';
 
 // Deterministic PRNG (Mulberry32) so procedural trees, rocks, and flora never flicker across reloads
 function createRng(seed: number): () => number {
@@ -1082,11 +1083,11 @@ export function buildFluvialBoulderGeometry(
     const scale = 1.02 + crag;
 
     // Preserve bold 3D vertical thickness & shoulder volume (no thin pancake squashing)
-    x *= scale * (1.04 + fluvialErosion * 0.06);
-    y *= scale * 1.04;
+    x *= scale * (1.03 + fluvialErosion * 0.05);
+    y *= scale * 1.06;
     const streamTaper = x < 0 ? 1.0 - Math.min(0.12, (-x) * 0.08 * fluvialErosion) : 1.0;
     z *= scale * 0.98 * streamTaper;
-    if (y < -0.66) y = -0.66 + (y + 0.66) * 0.24;
+    if (y < -0.78) y = -0.78 + (y + 0.78) * 0.55;
 
     pos.setXYZ(i, x, y, z);
 
@@ -1709,6 +1710,7 @@ export function buildRealisticNatureEcosystem(
     for (const obs of scenario.obstacles) {
       if (Math.hypot(x - obs.x, z - obs.z) < obs.radius + 1.8) return false;
     }
+    if (isInsideUrbanOrCoastalInfrastructure(x, z, scenario)) return false;
     return true;
   };
 
@@ -2523,7 +2525,7 @@ export function buildRealisticNatureEcosystem(
       const y = sampleMacroTerrainMeshY(x, z, scenario).y;
       if (y < 0.2) continue;
       const sx = randRange(rockRng, 0.72, 1.65);
-      const sy = sx * randRange(rockRng, 0.84, 1.24);
+      const sy = sx * randRange(rockRng, 0.90, 1.28);
       const sz = sx * randRange(rockRng, 0.78, 1.18);
 
       const flowYaw = isWaterline
@@ -2532,7 +2534,7 @@ export function buildRealisticNatureEcosystem(
 
       const rx = randRange(rockRng, -0.14, 0.14);
       const rz = randRange(rockRng, -0.14, 0.14);
-      const rockY = y - sy * 0.12;
+      const rockY = y - sy * 0.04;
       _dummy.position.set(x, rockY, z);
       _dummy.rotation.set(rx, flowYaw, rz);
       _dummy.scale.set(sx, sy, sz);
@@ -2579,10 +2581,10 @@ export function buildRealisticNatureEcosystem(
       const { y, slope } = sampleMacroTerrainMeshY(x, z, scenario);
       if (y < 346 || slope > 0.72) continue;
       const sx = randRange(rockRng, 2.4, 6.2);
-      const sy = sx * randRange(rockRng, 0.85, 1.20);
+      const sy = sx * randRange(rockRng, 0.90, 1.24);
       const sz = sx * randRange(rockRng, 0.80, 1.18);
 
-      _dummy.position.set(x, y - sy * 0.18, z);
+      _dummy.position.set(x, y - sy * 0.07, z);
       _dummy.rotation.set(
         randRange(rockRng, -0.16, 0.16),
         randRange(rockRng, 0, Math.PI * 2),

@@ -17,13 +17,17 @@ import {
   Minus,
   Plus,
   Mountain,
+  Moon,
+  SkipForward,
   SlidersHorizontal,
+  Sun,
   Volume2,
   VolumeX,
   Waves,
   Wind,
   Users,
   X,
+  Activity,
 } from 'lucide-react';
 import TwinViewport, { CameraPreset } from '@/components/TwinViewport';
 import BasinHeightmapMap from '@/components/BasinHeightmapMap';
@@ -37,6 +41,11 @@ import DroneAssetPanel from '@/components/DroneAssetPanel';
 import UsvAssetPanel from '@/components/UsvAssetPanel';
 import MissionAlertBanner from '@/components/MissionAlertBanner';
 import RescueQueuePanel from '@/components/RescueQueuePanel';
+import RoadEmergencyInspector from '@/components/RoadEmergencyInspector';
+import HudTelemetrySparklines from '@/components/HudTelemetrySparklines';
+import EngineSubsystemsPanel, {
+  EngineSubsystemsTelemetry,
+} from '@/components/EngineSubsystemsPanel';
 import {
   deleteLibraryModel,
   listLibraryModels,
@@ -64,6 +73,7 @@ import {
   addObstacleAt,
   addSurvivorToQueueAt,
   applyWeatherPreset,
+  clearRoadblocks,
   clearUserObstacles,
   createInitialSimulation,
   promoteQueuedSurvivor,
@@ -71,15 +81,20 @@ import {
   removeQueuedSurvivor,
   spawnDemoRescueWave,
   stepSimulation,
+  toggleManualEvacuation,
+  toggleRoadblockAt,
   triggerLandslide,
   undoLastUserObstacle,
   updateLiveHydrologyConfig,
 } from '@/lib/sim/engine';
+import type { RoadHitInfo } from '@/lib/sim/worldInfrastructure';
+import type { WorldLifeState } from '@/lib/sim/worldLife';
 import {
   downloadMissionMetricsCsv,
   downloadMissionMetricsJson,
 } from '@/lib/sim/exportMetrics';
 import { UI_LANGUAGE_STORAGE_KEY, UI_STRINGS } from '@/lib/i18n/ui';
+import { formatClockHHMM } from '@/lib/sim/atmosphere';
 import { createDefaultConfig } from '@/lib/sim/scenarios';
 import {
   InteractionToolId,
@@ -166,8 +181,6 @@ export default function DigitalTwinApp() {
   const [dockCollapsed, setDockCollapsed] = useState(false);
   const [mapExpanded, setMapExpanded] = useState(false);
   const [mapMinimized, setMapMinimized] = useState(true);
-  const [moreNavOpen, setMoreNavOpen] = useState(false);
-  const [moreCamsOpen, setMoreCamsOpen] = useState(false);
   const [envRowOpen, setEnvRowOpen] = useState(false);
   const [summaryCollapsed, setSummaryCollapsed] = useState(false);
   const [cameraPreset, setCameraPreset] = useState<CameraPreset>('overview');
@@ -182,11 +195,39 @@ export default function DigitalTwinApp() {
   );
   const [showWindVectors, setShowWindVectors] = useState(true);
   const [weatherPreset, setWeatherPreset] = useState<WeatherPresetId>('clear');
+  const [timeOfDayHours, setTimeOfDayHours] = useState<number>(14.0);
+  const [dayNightAutoCycle, setDayNightAutoCycle] = useState<boolean>(false);
+  const [trackedVehicleIndex, setTrackedVehicleIndex] = useState<number>(0);
   const [interactionTool, setInteractionTool] = useState<InteractionToolId>('view');
   const [uiLang, setUiLang] = useState<UiLanguage>('uz');
   const [audioEnabled, setAudioEnabled] = useState(false);
   const [queuePanelOpen, setQueuePanelOpen] = useState(false);
   const [hazardKind, setHazardKind] = useState<'debris' | 'rock'>('debris');
+  const [selectedRoadHit, setSelectedRoadHit] = useState<RoadHitInfo | null>(null);
+  const [liveWorldLife, setLiveWorldLife] = useState<WorldLifeState | null>(null);
+  const [subsystemsOpen, setSubsystemsOpen] = useState(false);
+  const [explosionTrigger, setExplosionTrigger] = useState(0);
+  const [caveCarveTrigger, setCaveCarveTrigger] = useState(0);
+  const [subsystemsTelemetry, setSubsystemsTelemetry] = useState<EngineSubsystemsTelemetry>({
+    activeRigidBodies: 0,
+    sleepingBodies: 0,
+    totalDebrisSpawned: 0,
+    softBodyVertices: 48,
+    carvedVolumeM3: 0,
+    carveOpsCount: 0,
+    rawVertexCount: 0,
+    optimizedVertexCount: 0,
+    dedupSavingsPct: 0,
+    triangleCount: 0,
+    navTilesTracked: 0,
+    navDirtyPending: 0,
+    navRebuiltTotal: 0,
+    crowdAgents: 220,
+    crowdEvacuating: 0,
+    activeParticles: 0,
+    explosionsTriggered: 0,
+    fpsEstimate: 60,
+  });
 
   // Dam Hydrological Physics state (moderate initial elevation ~408m, 24m below crest)
   const [damVolumeM3, setDamVolumeM3] = useState<number>(28200000.0);
@@ -273,9 +314,8 @@ export default function DigitalTwinApp() {
       if (e.key.toLowerCase() === 'h') {
         setDockCollapsed((prev) => !prev);
       } else if (e.key === 'Escape') {
-        setMoreNavOpen(false);
-        setMoreCamsOpen(false);
         setInteractionTool('view');
+        setSelectedRoadHit(null);
       }
     };
     window.addEventListener('keydown', onKey);
@@ -375,6 +415,8 @@ export default function DigitalTwinApp() {
       setReplayMode(false);
       setReplayPlaying(false);
       setReplayIndex(0);
+      setSelectedRoadHit(null);
+      setLiveWorldLife(fresh.worldLife);
     },
     [config]
   );
@@ -762,6 +804,10 @@ export default function DigitalTwinApp() {
     setSim(updated);
   }, []);
 
+  const handleTimeOfDaySync = useCallback((hours: number) => {
+    setTimeOfDayHours(hours);
+  }, []);
+
   const handleWaterInteract = useCallback(
     (x: number, z: number, tool: InteractionToolId) => {
       if (tool === 'hazard') {
@@ -819,6 +865,28 @@ export default function DigitalTwinApp() {
     const next = removeObstacleById(simStateRef.current, id);
     simStateRef.current = next;
     setSim(next);
+  }, []);
+
+  const handleToggleRoadblock = useCallback((hit: RoadHitInfo) => {
+    const res = toggleRoadblockAt(simStateRef.current, hit);
+    simStateRef.current = res.state;
+    setSim(res.state);
+  }, []);
+
+  const handleClearRoadblocks = useCallback(() => {
+    const next = clearRoadblocks(simStateRef.current);
+    simStateRef.current = next;
+    setSim(next);
+  }, []);
+
+  const handleToggleManualEvacuation = useCallback(() => {
+    const next = toggleManualEvacuation(simStateRef.current);
+    simStateRef.current = next;
+    setSim(next);
+  }, []);
+
+  const handleWorldLifeSync = useCallback((life: WorldLifeState) => {
+    setLiveWorldLife(life);
   }, []);
 
   const handleToggleLanguage = useCallback(() => {
@@ -949,23 +1017,33 @@ export default function DigitalTwinApp() {
         onInvalidPlacedModel={handleRemovePlacedModel}
         showWindVectors={showWindVectors}
         weatherPreset={weatherPreset}
+        timeOfDayHours={timeOfDayHours}
+        dayNightAutoCycle={dayNightAutoCycle}
+        onTimeOfDaySync={handleTimeOfDaySync}
+        trackedVehicleIndex={trackedVehicleIndex}
         interactionTool={interactionTool}
         onWaterInteract={handleWaterInteract}
+        selectedRoadHit={selectedRoadHit}
+        onSelectRoad={setSelectedRoadHit}
+        onWorldLifeSync={handleWorldLifeSync}
+        onSubsystemsTelemetry={setSubsystemsTelemetry}
+        explosionTrigger={explosionTrigger}
+        caveCarveTrigger={caveCarveTrigger}
         uiLang={uiLang}
         audioEnabled={audioEnabled}
       />
 
       {/* Strict 3-Zone Top Bar */}
-      <header className="fixed top-0 left-0 right-0 z-20 h-14 px-5 flex items-center justify-between gap-8 bg-[#0B0E17]/95 border-b border-slate-800">
+      <header className="fixed top-0 left-0 right-0 z-20 h-14 px-5 flex items-center justify-between gap-4 lg:gap-6 bg-[#0B0E17]/95 border-b border-slate-800">
         {/* Zone 1: Single-line Wordmark */}
         <span className="text-base font-semibold tracking-tight text-slate-100 whitespace-nowrap shrink-0">
           HydroTwin SAR
         </span>
 
-        {/* Zone 2: Clean 5-Item Text Navigation Links */}
+        {/* Zone 2: Expanded All-Item Navigation Links */}
         <nav
           aria-label="Workspace Panels"
-          className="hidden md:flex items-center gap-6 text-xs font-medium"
+          className="hidden md:flex items-center gap-3.5 lg:gap-5 text-xs font-medium overflow-x-auto"
         >
           {(
             [
@@ -973,6 +1051,9 @@ export default function DigitalTwinApp() {
               ['dam', t.navDam],
               ['library', t.navLibrary],
               ['scenario', t.navScenario],
+              ['gemini', t.navAi],
+              ['validation', t.navValidation],
+              ['botany', t.navBotany],
             ] as const
           ).map(([id, label]) => {
             const active = activeDrawer === id;
@@ -980,10 +1061,7 @@ export default function DigitalTwinApp() {
               <button
                 key={id}
                 type="button"
-                onClick={() => {
-                  setMoreNavOpen(false);
-                  toggleInspectorDrawer(id);
-                }}
+                onClick={() => toggleInspectorDrawer(id)}
                 className={`py-1.5 border-b-2 transition-colors whitespace-nowrap shrink-0 ${
                   active
                     ? 'border-cyan-400 text-slate-100'
@@ -994,49 +1072,6 @@ export default function DigitalTwinApp() {
               </button>
             );
           })}
-
-          <div className="relative">
-            <button
-              type="button"
-              aria-expanded={moreNavOpen}
-              onClick={() => setMoreNavOpen((o) => !o)}
-              className={`inline-flex items-center gap-1 py-1.5 border-b-2 transition-colors whitespace-nowrap shrink-0 ${
-                activeDrawer === 'gemini' || activeDrawer === 'validation' || activeDrawer === 'botany'
-                  ? 'border-cyan-400 text-slate-100'
-                  : 'border-transparent text-slate-400 hover:text-slate-100'
-              }`}
-            >
-              <span>{t.navMore}</span>
-              <ChevronDown className="w-3 h-3" />
-            </button>
-            {moreNavOpen && (
-              <div className="absolute top-full right-0 mt-2 w-44 rounded-lg bg-[#0B0E17]/96 border border-slate-700 py-1 z-30">
-                {(
-                  [
-                    ['gemini', t.navAi],
-                    ['validation', t.navValidation],
-                    ['botany', t.navBotany],
-                  ] as const
-                ).map(([id, label]) => (
-                  <button
-                    key={id}
-                    type="button"
-                    onClick={() => {
-                      setMoreNavOpen(false);
-                      toggleInspectorDrawer(id);
-                    }}
-                    className={`w-full text-left px-3 py-2 text-xs transition-colors whitespace-nowrap ${
-                      activeDrawer === id
-                        ? 'bg-slate-800 text-cyan-300'
-                        : 'text-slate-300 hover:bg-slate-800/70 hover:text-slate-100'
-                    }`}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
         </nav>
 
         {/* Zone 3: Audio Toggle + Language Switch + Single Primary Action */}
@@ -1144,7 +1179,15 @@ export default function DigitalTwinApp() {
             <button
               type="button"
               onClick={() => setSummaryCollapsed((s) => !s)}
-              aria-label={summaryCollapsed ? "Holat panelini ochish" : "Holat panelini yig'ish"}
+              aria-label={
+                summaryCollapsed
+                  ? uiLang === 'uz'
+                    ? 'Holat panelini ochish'
+                    : 'Expand status summary'
+                  : uiLang === 'uz'
+                    ? "Holat panelini yig'ish"
+                    : 'Collapse status summary'
+              }
               className="text-slate-400 hover:text-slate-100 transition-colors"
             >
               {summaryCollapsed ? (
@@ -1156,33 +1199,41 @@ export default function DigitalTwinApp() {
           </div>
         </div>
         {!summaryCollapsed && (
-          <div className="grid grid-cols-2 gap-x-3 gap-y-0.5 px-3 pb-2 pt-1 border-t border-slate-800/80 text-[11px] font-mono tabular-nums">
-            <div className="text-slate-400 whitespace-nowrap truncate">
-              {t.phase}:{' '}
-              <span className="text-slate-100">
-                {t.phaseLabels[displayPhase] ?? PHASE_LABELS[displayPhase] ?? displayPhase}
-              </span>
+          <div className="px-3 pb-2 pt-1 border-t border-slate-800/80">
+            <div className="grid grid-cols-2 gap-x-3 gap-y-0.5 text-[11px] font-mono tabular-nums">
+              <div className="text-slate-400 whitespace-nowrap truncate">
+                {t.phase}:{' '}
+                <span className="text-slate-100">
+                  {t.phaseLabels[displayPhase] ?? PHASE_LABELS[displayPhase] ?? displayPhase}
+                </span>
+              </div>
+              <div className="text-slate-400 whitespace-nowrap truncate">
+                {t.usv}:{' '}
+                <span className="text-orange-300">
+                  {t.usvModeLabels[displayUsvMode] ?? USV_MODE_LABELS[displayUsvMode] ?? displayUsvMode}
+                </span>
+              </div>
+              <div className="text-slate-400 whitespace-nowrap truncate">
+                {t.human}:{' '}
+                <span className="text-amber-300">
+                  {t.humanStateLabels[displayHumanState] ?? HUMAN_STATE_LABELS[displayHumanState] ?? displayHumanState}
+                </span>
+              </div>
+              <div className="text-slate-400 whitespace-nowrap truncate">
+                {t.geo}:{' '}
+                <span className="text-cyan-300">
+                  {displayGeoErr !== null
+                    ? `${displayGeoErr.toFixed(1)}m (±${displayUnc?.toFixed(1)}m)`
+                    : '—'}
+                </span>
+              </div>
             </div>
-            <div className="text-slate-400 whitespace-nowrap truncate">
-              {t.usv}:{' '}
-              <span className="text-orange-300">
-                {t.usvModeLabels[displayUsvMode] ?? USV_MODE_LABELS[displayUsvMode] ?? displayUsvMode}
-              </span>
-            </div>
-            <div className="text-slate-400 whitespace-nowrap truncate">
-              {t.human}:{' '}
-              <span className="text-amber-300">
-                {t.humanStateLabels[displayHumanState] ?? HUMAN_STATE_LABELS[displayHumanState] ?? displayHumanState}
-              </span>
-            </div>
-            <div className="text-slate-400 whitespace-nowrap truncate">
-              {t.geo}:{' '}
-              <span className="text-cyan-300">
-                {displayGeoErr !== null
-                  ? `${displayGeoErr.toFixed(1)}m (±${displayUnc?.toFixed(1)}m)`
-                  : '—'}
-              </span>
-            </div>
+            <HudTelemetrySparklines
+              sim={sim}
+              replayMode={replayMode}
+              replayIndex={replayIndex}
+              uiLang={uiLang}
+            />
           </div>
         )}
       </section>
@@ -1287,7 +1338,7 @@ export default function DigitalTwinApp() {
 
       {/* Collapsible Unified Bottom Control Dock */}
       <div
-        className={`fixed bottom-4 left-1/2 -translate-x-1/2 z-20 max-w-[960px] w-[94vw] transition-all duration-200 ${dockDesktopPosClass} ${
+        className={`fixed bottom-4 left-1/2 -translate-x-1/2 z-20 max-w-[1220px] w-[96vw] transition-all duration-200 ${dockDesktopPosClass} ${
           dockCollapsed ? 'translate-y-[calc(100%-22px)]' : 'translate-y-0'
         }`}
       >
@@ -1313,8 +1364,8 @@ export default function DigitalTwinApp() {
 
         <div className="p-2.5 rounded-xl bg-[#0B0E17]/95 border border-slate-800 space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            {/* Curated Camera Presets + Overflow Menu */}
-            <div className="flex items-center gap-1 bg-[#07090E] p-1 rounded-lg border border-slate-800 max-w-full">
+            {/* Expanded All Camera Presets (no overflow menu) */}
+            <div className="flex flex-wrap items-center gap-1 bg-[#07090E] p-1 rounded-lg border border-slate-800 max-w-full">
               {(
                 [
                   ['overview', t.camOverview],
@@ -1324,16 +1375,23 @@ export default function DigitalTwinApp() {
                   ['drone_chase', t.camDrone],
                   ['usv_chase', t.camUsv],
                   ['target_focus', t.camTarget],
+                  ['street_level', t.camStreet],
+                  ['bridge_view', t.camBridge],
+                  ['follow_vehicle', t.camVehicle],
+                  ['basin_macro', t.camBasin],
+                  ['mountain_peak', t.camPeak],
+                  ['lake_tributaries', t.camLake],
+                  ['foothill_city', t.camCity],
+                  ['voxel_cave', uiLang === 'uz' ? 'Voxel G‘or' : 'Voxel Cave'],
+                  ['ocean_delta', t.camDelta],
+                  ['tactical_top', t.camTop],
                 ] as const
               ).map(([presetId, label]) => (
                 <button
                   key={presetId}
                   type="button"
                   data-camera-preset={presetId}
-                  onClick={() => {
-                    setMoreCamsOpen(false);
-                    handleSelectCamera(presetId);
-                  }}
+                  onClick={() => handleSelectCamera(presetId)}
                   className={`px-2 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
                     cameraPreset === presetId
                       ? 'bg-slate-800 text-cyan-300'
@@ -1343,59 +1401,17 @@ export default function DigitalTwinApp() {
                   {label}
                 </button>
               ))}
-              <div className="relative">
+              {cameraPreset === 'follow_vehicle' && (
                 <button
                   type="button"
-                  aria-expanded={moreCamsOpen}
-                  onClick={() => setMoreCamsOpen((o) => !o)}
-                  className={`inline-flex items-center gap-1 px-2 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                    [
-                      'basin_macro',
-                      'mountain_peak',
-                      'lake_tributaries',
-                      'foothill_city',
-                      'ocean_delta',
-                      'tactical_top',
-                    ].includes(cameraPreset)
-                      ? 'bg-slate-800 text-cyan-300'
-                      : 'text-slate-400 hover:text-slate-200'
-                  }`}
+                  data-action="next-vehicle"
+                  onClick={() => setTrackedVehicleIndex((idx) => idx + 1)}
+                  className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded-md border border-cyan-500/50 bg-cyan-950/35 text-cyan-200 hover:bg-cyan-900/45 transition-colors whitespace-nowrap shrink-0"
                 >
-                  <span>{t.camMore}</span>
-                  <ChevronUp className="w-3 h-3" />
+                  <SkipForward className="w-3 h-3" />
+                  <span>{t.nextVehicle}</span>
                 </button>
-                {moreCamsOpen && (
-                  <div className="absolute bottom-full left-0 mb-2 w-40 rounded-lg bg-[#0B0E17]/96 border border-slate-700 py-1 z-30">
-                    {(
-                      [
-                        ['basin_macro', t.camBasin],
-                        ['mountain_peak', t.camPeak],
-                        ['lake_tributaries', t.camLake],
-                        ['foothill_city', t.camCity],
-                        ['ocean_delta', t.camDelta],
-                        ['tactical_top', t.camTop],
-                      ] as const
-                    ).map(([presetId, label]) => (
-                      <button
-                        key={presetId}
-                        type="button"
-                        data-camera-preset={presetId}
-                        onClick={() => {
-                          setMoreCamsOpen(false);
-                          handleSelectCamera(presetId);
-                        }}
-                        className={`w-full text-left px-3 py-1.5 text-xs transition-colors whitespace-nowrap ${
-                          cameraPreset === presetId
-                            ? 'bg-slate-800 text-cyan-300'
-                            : 'text-slate-300 hover:bg-slate-800/70 hover:text-slate-100'
-                        }`}
-                      >
-                        {label}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
+              )}
             </div>
 
             {/* Sector Panels, Speed, Replay, Reset, Environment & Landslide */}
@@ -1483,6 +1499,21 @@ export default function DigitalTwinApp() {
                   <span>{replayMode ? t.exitReplay : t.replay}</span>
                 </button>
               )}
+
+              <button
+                type="button"
+                data-testid="engine-subsystems-toggle"
+                aria-pressed={subsystemsOpen}
+                onClick={() => setSubsystemsOpen((o) => !o)}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
+                  subsystemsOpen
+                    ? 'border-orange-500/60 bg-orange-950/35 text-orange-200'
+                    : 'border-slate-700 bg-[#07090E] text-slate-300 hover:text-slate-100'
+                }`}
+              >
+                <Activity className="w-3.5 h-3.5 text-orange-400" />
+                <span>{uiLang === 'uz' ? 'Yadro' : 'Engine'}</span>
+              </button>
 
               <button
                 type="button"
@@ -1689,6 +1720,76 @@ export default function DigitalTwinApp() {
                 ))}
               </div>
 
+              {/* 24h Time-of-Day Cycle Control */}
+              <div className="flex flex-wrap items-center gap-1.5 bg-[#07090E] px-2 py-1 rounded-lg border border-slate-800">
+                {timeOfDayHours >= 6 && timeOfDayHours < 19 ? (
+                  <Sun className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                ) : (
+                  <Moon className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
+                )}
+                <span className="hidden lg:inline text-[11px] text-slate-400">{t.timeLabel}:</span>
+                <span
+                  data-time-clock="true"
+                  className="font-mono tabular-nums text-[11px] text-slate-100 w-10 text-center shrink-0"
+                >
+                  {formatClockHHMM(timeOfDayHours)}
+                </span>
+                <input
+                  type="range"
+                  aria-label={t.timeLabel}
+                  min={0}
+                  max={23.95}
+                  step={0.05}
+                  value={timeOfDayHours}
+                  onChange={(e) => {
+                    setDayNightAutoCycle(false);
+                    setTimeOfDayHours(parseFloat(e.target.value));
+                  }}
+                  className="w-20 sm:w-24 accent-cyan-400 cursor-pointer"
+                />
+                <button
+                  type="button"
+                  data-action="toggle-day-night-auto"
+                  aria-pressed={dayNightAutoCycle}
+                  onClick={() => setDayNightAutoCycle((a) => !a)}
+                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] font-medium rounded transition-colors whitespace-nowrap shrink-0 ${
+                    dayNightAutoCycle
+                      ? 'bg-cyan-950/60 text-cyan-200 border border-cyan-500/50'
+                      : 'text-slate-400 hover:text-slate-200 border border-transparent'
+                  }`}
+                >
+                  {dayNightAutoCycle ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
+                  <span>{dayNightAutoCycle ? t.timePause : t.timeAuto}</span>
+                </button>
+                <div className="hidden sm:flex items-center gap-0.5 pl-1 border-l border-slate-800">
+                  {(
+                    [
+                      ['dawn', 6.25, t.phaseDawn],
+                      ['noon', 13.0, t.phaseNoon],
+                      ['dusk', 18.75, t.phaseDusk],
+                      ['night', 23.0, t.phaseNight],
+                    ] as const
+                  ).map(([id, hourVal, label]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      data-time-phase={id}
+                      onClick={() => {
+                        setDayNightAutoCycle(false);
+                        setTimeOfDayHours(hourVal);
+                      }}
+                      className={`px-1.5 py-0.5 text-[11px] font-medium rounded transition-colors whitespace-nowrap ${
+                        Math.abs(timeOfDayHours - hourVal) < 0.65
+                          ? 'bg-slate-800 text-cyan-300'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               {/* Interactive Water Drop Tools + Export */}
               <div className="flex flex-wrap items-center gap-2">
                 <div className="flex items-center gap-1 bg-[#07090E] p-1 rounded-lg border border-slate-800">
@@ -1749,7 +1850,13 @@ export default function DigitalTwinApp() {
                 onClick={() => setReplayPlaying((p) => !p)}
                 className="px-2.5 py-1 text-xs font-medium rounded bg-amber-500 text-slate-950 hover:bg-amber-400 shrink-0"
               >
-                {replayPlaying ? 'Pause' : 'Play'}
+                {replayPlaying
+                  ? uiLang === 'uz'
+                    ? "To'xtatish"
+                    : 'Pause'
+                  : uiLang === 'uz'
+                    ? 'Ijro'
+                    : 'Play'}
               </button>
               <input
                 aria-label="Mission Replay Timeline"
@@ -1844,6 +1951,23 @@ export default function DigitalTwinApp() {
         hazardKind={hazardKind}
         onChangeHazardKind={setHazardKind}
       />
+      <RoadEmergencyInspector
+        selectedRoad={selectedRoadHit}
+        roadblocks={sim.roadblocks}
+        manualEvacuation={sim.manualEvacuation}
+        worldLife={sim.running ? sim.worldLife : (liveWorldLife ?? sim.worldLife)}
+        scenario={sim.scenario}
+        floodWaterRiseM={sim.landslide.floodWaterRiseM}
+        landslideActive={sim.landslide.active}
+        hydrologicalMode={sim.hydrologicalMode}
+        weatherPreset={weatherPreset}
+        uiLang={uiLang}
+        onToggleRoadblock={handleToggleRoadblock}
+        onClearRoadblocks={handleClearRoadblocks}
+        onToggleEvacuation={handleToggleManualEvacuation}
+        onFocusCamera={handleNavigateWorld}
+        onDismiss={() => setSelectedRoadHit(null)}
+      />
 
       <GeminiIntelDrawer
         open={activeDrawer === 'gemini'}
@@ -1881,6 +2005,21 @@ export default function DigitalTwinApp() {
         windSpeedMps={sim.config.windSpeedMps ?? 3.2}
         scenario={sim.scenario}
         uiLang={uiLang}
+      />
+      <EngineSubsystemsPanel
+        open={subsystemsOpen}
+        uiLang={uiLang}
+        telemetry={subsystemsTelemetry}
+        onClose={() => setSubsystemsOpen(false)}
+        onTriggerExplosion={() => {
+          handleSelectCamera('voxel_cave');
+          setExplosionTrigger((n) => n + 1);
+        }}
+        onCarveCave={() => {
+          handleSelectCamera('voxel_cave');
+          setCaveCarveTrigger((n) => n + 1);
+        }}
+        onFocusCave={() => handleSelectCamera('voxel_cave')}
       />
       <DamHydraulicsDrawer
         open={activeDrawer === 'dam'}
@@ -1927,13 +2066,21 @@ export default function DigitalTwinApp() {
         <div
           role="dialog"
           aria-modal="true"
-          aria-label="To'g'on Kanyon 3D Studiyasi"
+          aria-label={
+            uiLang === 'uz'
+              ? "To'g'on Kanyon 3D Studiyasi"
+              : 'Dam Canyon 3D Studio'
+          }
           className="fixed inset-0 z-50 bg-[#07090E] flex flex-col"
         >
           <div className="h-12 px-4 flex items-center justify-between bg-[#0B0E17] border-b border-slate-800 shrink-0">
             <div className="flex items-center gap-2 text-xs font-semibold text-slate-100">
               <Waves className="w-4 h-4 text-cyan-400" />
-              <span>To&apos;g&apos;on Kanyon 3D Studiyasi (Batafsil Gidravlika &amp; GLSL Suv)</span>
+              <span>
+                {uiLang === 'uz'
+                  ? "To'g'on Kanyon 3D Studiyasi (Batafsil Gidravlika & GLSL Suv)"
+                  : 'Dam Canyon 3D Studio (2D Hydraulics & GLSL Water)'}
+              </span>
             </div>
             <button
               type="button"
@@ -1941,7 +2088,11 @@ export default function DigitalTwinApp() {
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium border border-slate-700 transition-colors"
             >
               <X className="w-3.5 h-3.5" />
-              <span>HydroTwin SAR ga Qaytish</span>
+              <span>
+                {uiLang === 'uz'
+                  ? 'HydroTwin SAR ga Qaytish'
+                  : 'Back to HydroTwin SAR'}
+              </span>
             </button>
           </div>
           <div className="relative flex-1 overflow-hidden">
@@ -1976,6 +2127,7 @@ export default function DigitalTwinApp() {
               controller={studioController}
               collapsed={studioDockCollapsed}
               onToggleCollapse={() => setStudioDockCollapsed((c) => !c)}
+              uiLang={uiLang}
             />
           </div>
         </div>

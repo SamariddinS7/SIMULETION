@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import {
   AlertTriangle,
+  ArrowUpDown,
   Crosshair,
   LifeBuoy,
   Trash2,
@@ -57,9 +58,49 @@ export default function RescueQueuePanel({
   onChangeHazardKind,
 }: RescueQueuePanelProps) {
   const [tab, setTab] = useState<'queue' | 'hazards'>('queue');
+  const [priorityFilter, setPriorityFilter] = useState<
+    'all' | 'critical' | 'high' | 'moderate'
+  >('all');
+  const [sortBy, setSortBy] = useState<'urgency' | 'distance' | 'fatigue'>('urgency');
   if (!open) return null;
 
   const isUz = uiLang === 'uz';
+  const distanceToUsv = (h: HumanAgentState) =>
+    Math.hypot(h.x - sim.usv.x, h.z - sim.usv.z);
+  const tierCounts = sim.rescueQueue.reduce(
+    (acc, h) => {
+      const tier = getSurvivorTriageTier(h);
+      acc[tier] += 1;
+      return acc;
+    },
+    { critical: 0, high: 0, moderate: 0 }
+  );
+  const filteredQueue = sim.rescueQueue
+    .map((h, originalIdx) => ({
+      h,
+      originalIdx,
+      tier: getSurvivorTriageTier(h),
+      score: computeSurvivorTriageScore(h),
+      distanceM: distanceToUsv(h),
+    }))
+    .filter((entry) => priorityFilter === 'all' || entry.tier === priorityFilter)
+    .sort((a, b) => {
+      if (sortBy === 'distance') return a.distanceM - b.distanceM;
+      if (sortBy === 'fatigue') return b.h.fatigue - a.h.fatigue;
+      return b.score - a.score;
+    });
+  const sortCaption =
+    sortBy === 'distance'
+      ? isUz
+        ? 'Kutayotganlar (masofa bo‘yicha)'
+        : 'Queued (nearest to USV)'
+      : sortBy === 'fatigue'
+        ? isUz
+          ? 'Kutayotganlar (charchoq bo‘yicha)'
+          : 'Queued (highest fatigue)'
+        : isUz
+          ? 'Kutayotganlar (ustuvorlik bo‘yicha)'
+          : 'Queued (by triage urgency)';
   const userHazards: Obstacle[] = sim.scenario.obstacles.filter((o) =>
     o.id.startsWith('obs-user-')
   );
@@ -77,12 +118,12 @@ export default function RescueQueuePanel({
     }
     if (tier === 'high') {
       return {
-        text: isUz ? 'Yuqori' : 'High',
+        text: isUz ? 'Shoshilinch' : 'Urgent',
         cls: 'text-amber-300 border-amber-500/45 bg-amber-950/25',
       };
     }
     return {
-      text: isUz ? "O'rtacha" : 'Moderate',
+      text: isUz ? 'Barqaror' : 'Stable',
       cls: 'text-cyan-300 border-cyan-500/40 bg-cyan-950/25',
     };
   };
@@ -194,10 +235,105 @@ export default function RescueQueuePanel({
             </div>
           )}
 
-          {/* Waiting Queue Sorted by Triage Priority */}
+          {/* Priority Filter Strip */}
+          <div
+            role="group"
+            aria-label={isUz ? 'Ustuvorlik filtri' : 'Priority filter'}
+            data-testid="rescue-priority-filters"
+            className="grid grid-cols-4 gap-1 bg-[#07090E] p-1 rounded-lg border border-slate-800"
+          >
+            {(
+              [
+                {
+                  id: 'all',
+                  label: isUz ? 'Barchasi' : 'All',
+                  count: sim.rescueQueue.length,
+                  activeCls: 'bg-slate-800 text-slate-100 border-slate-600',
+                },
+                {
+                  id: 'critical',
+                  label: isUz ? 'Kritik' : 'Critical',
+                  count: tierCounts.critical,
+                  activeCls: 'bg-rose-950/60 text-rose-200 border-rose-500/50',
+                },
+                {
+                  id: 'high',
+                  label: isUz ? 'Shoshilinch' : 'Urgent',
+                  count: tierCounts.high,
+                  activeCls: 'bg-amber-950/60 text-amber-200 border-amber-500/50',
+                },
+                {
+                  id: 'moderate',
+                  label: isUz ? 'Barqaror' : 'Stable',
+                  count: tierCounts.moderate,
+                  activeCls: 'bg-cyan-950/60 text-cyan-200 border-cyan-500/50',
+                },
+              ] as const
+            ).map((opt) => {
+              const active = priorityFilter === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  data-testid={`priority-filter-${opt.id}`}
+                  aria-pressed={active}
+                  onClick={() => setPriorityFilter(opt.id)}
+                  className={`px-1 py-1 rounded text-[10px] font-medium border transition-colors truncate tabular-nums ${
+                    active
+                      ? opt.activeCls
+                      : 'border-transparent text-slate-400 hover:text-slate-200 hover:bg-slate-900'
+                  }`}
+                >
+                  {opt.label} ({opt.count})
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Sort Controls */}
+          <div
+            role="group"
+            aria-label={isUz ? 'Saralash tartibi' : 'Sort order'}
+            data-testid="rescue-sort-controls"
+            className="flex items-center justify-between gap-1.5"
+          >
+            <span className="inline-flex items-center gap-1 text-[10px] text-slate-400 shrink-0">
+              <ArrowUpDown className="w-3 h-3" />
+              <span>{isUz ? 'Tartib:' : 'Sort:'}</span>
+            </span>
+            <div className="grid grid-cols-3 gap-1 flex-1 bg-[#07090E] p-0.5 rounded-md border border-slate-800">
+              {(
+                [
+                  { id: 'urgency', label: isUz ? 'Ustuvorlik' : 'Urgency' },
+                  { id: 'distance', label: isUz ? 'Masofa' : 'Distance' },
+                  { id: 'fatigue', label: isUz ? 'Charchoq' : 'Fatigue' },
+                ] as const
+              ).map((opt) => {
+                const active = sortBy === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    data-testid={`sort-mode-${opt.id}`}
+                    aria-pressed={active}
+                    onClick={() => setSortBy(opt.id)}
+                    className={`px-1 py-0.5 rounded text-[10px] font-medium transition-colors truncate ${
+                      active
+                        ? 'bg-slate-800 text-cyan-300'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Waiting Queue */}
           <div className="space-y-1.5">
             <div className="flex items-center justify-between text-[11px] text-slate-400">
-              <span>{isUz ? 'Kutayotganlar (ustuvorlik bo‘yicha)' : 'Queued (by triage urgency)'}</span>
+              <span>{sortCaption}</span>
               <span className="font-mono text-emerald-300">
                 {isUz ? 'Qutqarilgan' : 'Rescued'}: {sim.rescuedSurvivors.length}
               </span>
@@ -209,10 +345,24 @@ export default function RescueQueuePanel({
                   ? 'Navbat bo‘sh. Yuqoridagi tugma yoki "Odam +" vositasi orqali odam qo‘shing.'
                   : 'Queue empty. Use Demo Wave or the Survivor + tool to add targets.'}
               </div>
+            ) : filteredQueue.length === 0 ? (
+              <div className="p-3 rounded-lg border border-dashed border-slate-800 text-center text-[11px] text-slate-400 space-y-1.5">
+                <div>
+                  {isUz
+                    ? 'Tanlangan ustuvorlik darajasida kutayotganlar yo‘q.'
+                    : 'No queued survivors match this priority filter.'}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPriorityFilter('all')}
+                  className="px-2 py-0.5 rounded bg-slate-800 text-cyan-300 hover:bg-slate-700 font-medium"
+                >
+                  {isUz ? 'Barchasini ko‘rsatish' : 'Show All'}
+                </button>
+              </div>
             ) : (
-              sim.rescueQueue.map((h, idx) => {
+              filteredQueue.map(({ h, originalIdx, score, distanceM }) => {
                 const tInfo = tierLabel(h);
-                const score = computeSurvivorTriageScore(h);
                 return (
                   <div
                     key={h.id}
@@ -221,7 +371,9 @@ export default function RescueQueuePanel({
                   >
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-1.5 font-medium text-slate-100">
-                        <span className="text-[10px] font-mono text-amber-300">Q{idx + 1}</span>
+                        <span className="text-[10px] font-mono text-amber-300">
+                          Q{originalIdx + 1}
+                        </span>
                         <span>{h.label ?? h.id}</span>
                       </div>
                       <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded border ${tInfo.cls}`}>
@@ -230,7 +382,7 @@ export default function RescueQueuePanel({
                     </div>
                     <div className="flex items-center justify-between text-[10px] font-mono text-slate-400">
                       <span>
-                        ({h.x.toFixed(0)}m, {h.z.toFixed(0)}m) · {Math.round(h.fatigue * 100)}%
+                        {distanceM.toFixed(0)}m · {Math.round(h.fatigue * 100)}%
                       </span>
                       <div className="flex items-center gap-1">
                         <button

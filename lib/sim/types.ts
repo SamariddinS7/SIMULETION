@@ -1,5 +1,5 @@
 import type { HydrologicalScenarioId } from '../dam/physics';
-import type { WorldLifeState } from './worldLife';
+import type { RoadblockSpec, WorldLifeState } from './worldLife';
 
 export type ScenarioId =
   | 'river_flood'
@@ -327,6 +327,8 @@ export interface SimulationState {
   effectiveCurrentSpeedMps: number;
   effectiveTurbidity: number;
   worldLife: WorldLifeState;
+  roadblocks: RoadblockSpec[];
+  manualEvacuation: boolean;
   rescueQueue: HumanAgentState[];
   rescuedSurvivors: HumanAgentState[];
 }

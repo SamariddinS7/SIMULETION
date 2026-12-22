@@ -1324,7 +1324,7 @@ const OCEAN_FRAGMENT_SHADER = `
 
 export interface SpectralOcean {
   mesh: THREE.Mesh;
-  update: (elapsed: number, windSpeedMps: number, sunGlare: number) => void;
+  update: (elapsed: number, windSpeedMps: number, sunGlare: number, surgeLevelM?: number) => void;
   dispose: () => void;
 }
 
@@ -1406,10 +1406,11 @@ export function buildSpectralOceanSystem(
 
   return {
     mesh,
-    update: (elapsed: number, windSpeedMps: number, sunGlare: number) => {
+    update: (elapsed: number, windSpeedMps: number, sunGlare: number, surgeLevelM = 0) => {
       mat.uniforms.time.value = elapsed;
       mat.uniforms.windSpeed.value = windSpeedMps;
       mat.uniforms.sunGlare.value = sunGlare;
+      mesh.position.y = surgeLevelM;
     },
     dispose: () => {
       geo.dispose();

@@ -33,7 +33,10 @@ import {
   createRealisticSoilTextures,
 } from '@/lib/three/natureSystem';
 import { createPolyhavenNatureSystem } from '@/lib/three/polyhavenNature';
-import { createUrbanAndCoastSystem } from '@/lib/three/urbanAndCoastSystem';
+import {
+  createUrbanAndCoastSystem,
+  RoadSelectionHighlight,
+} from '@/lib/three/urbanAndCoastSystem';
 import {
   buildAtmosphericSkyDome,
   buildMacroRiverGeometry,
@@ -55,9 +58,11 @@ import {
   getMountainLakeInfo,
   getRiverConfluencePoint,
   groundHeightAt,
+  macroRiverCenterZ,
   macroTerrainHeightAt,
   MOUNTAIN_LAKE_SURFACE_Y,
   sampleHydrologyWaterAt,
+  sampleMacroTerrainMeshY,
   sampleWindField,
   upperRiverSurfaceY,
 } from '@/lib/sim/hydrology';
@@ -67,14 +72,36 @@ import {
   extractBottomFootprintMask,
   ModelFootprint,
 } from '@/lib/models/terrainFoundation';
-import { stepWorldLife } from '@/lib/sim/worldLife';
+import { stepWorldLife, WorldLifeState } from '@/lib/sim/worldLife';
+import {
+  computeCoastalSurgeM,
+  findNearestRoadAt,
+  RoadHitInfo,
+} from '@/lib/sim/worldInfrastructure';
+import {
+  AtmosphereState,
+  computeAtmosphereState,
+  normalizeHours,
+  resolveUrbanCameraAnchors,
+} from '@/lib/sim/atmosphere';
+import {
+  createPhysicsWorld,
+  createSoftBodyBanner,
+  drainImpactEvents,
+  getPhysicsWorldStats,
+  spawnDebrisBurst,
+  stepPhysicsWorld,
+} from '@/lib/sim/physicsWorld';
+import { createNavCrowdSystem } from '@/lib/sim/navCrowd';
+import { createVoxelCaveVisualSystem } from '@/lib/three/voxelCaveSystem';
+import { createVfxSystem } from '@/lib/three/vfxSystem';
+import type { EngineSubsystemsTelemetry } from '@/components/EngineSubsystemsPanel';
 import {
   InteractionToolId,
   ReplayFrame,
   ScenarioDefinition,
   SimulationState,
   UiLanguage,
-  WEATHER_PRESETS,
   WeatherPresetId,
 } from '@/lib/sim/types';
 import { HydraulicInputParams, HydraulicTelemetry } from '@/lib/dam/physics';
@@ -93,6 +120,10 @@ export type CameraPreset =
   | 'river_ponds'
   | 'coastal_resort'
   | 'foothill_city'
+  | 'street_level'
+  | 'bridge_view'
+  | 'voxel_cave'
+  | 'follow_vehicle'
   | 'drone_chase'
   | 'usv_chase'
   | 'target_focus'
@@ -118,8 +149,18 @@ interface TwinViewportProps {
   onInvalidPlacedModel?: (instanceId: string) => void;
   showWindVectors?: boolean;
   weatherPreset?: WeatherPresetId;
+  timeOfDayHours?: number;
+  dayNightAutoCycle?: boolean;
+  onTimeOfDaySync?: (hours: number) => void;
+  trackedVehicleIndex?: number;
   interactionTool?: InteractionToolId;
   onWaterInteract?: (x: number, z: number, tool: InteractionToolId) => void;
+  selectedRoadHit?: RoadHitInfo | null;
+  onSelectRoad?: (hit: RoadHitInfo | null) => void;
+  onWorldLifeSync?: (life: WorldLifeState) => void;
+  onSubsystemsTelemetry?: (telemetry: EngineSubsystemsTelemetry) => void;
+  explosionTrigger?: number;
+  caveCarveTrigger?: number;
   uiLang?: UiLanguage;
   audioEnabled?: boolean;
 }
@@ -140,6 +181,8 @@ const _pointerNdc = new THREE.Vector2();
 const _waterPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 const _waterHit = new THREE.Vector3();
 const _activeObsIds = new Set<string>();
+const _atmosphereState: AtmosphereState = computeAtmosphereState(14, 'clear');
+const _selectedRoadHighlight: RoadSelectionHighlight = { x: 0, y: 0, z: 0, isClosed: false };
 
 function shortestAngleDiff(target: number, current: number): number {
   let diff = target - current;
@@ -298,8 +341,18 @@ export default function TwinViewport({
   onInvalidPlacedModel,
   showWindVectors = true,
   weatherPreset = 'clear',
+  timeOfDayHours = 14,
+  dayNightAutoCycle = false,
+  onTimeOfDaySync,
+  trackedVehicleIndex = 0,
   interactionTool = 'view',
   onWaterInteract,
+  selectedRoadHit = null,
+  onSelectRoad,
+  onWorldLifeSync,
+  onSubsystemsTelemetry,
+  explosionTrigger = 0,
+  caveCarveTrigger = 0,
   uiLang = 'uz',
   audioEnabled = false,
 }: TwinViewportProps) {
@@ -327,8 +380,20 @@ export default function TwinViewport({
   const onInvalidPlacedModelRef = useRef(onInvalidPlacedModel);
   const showWindVectorsRef = useRef<boolean>(showWindVectors);
   const weatherPresetRef = useRef<WeatherPresetId>(weatherPreset);
+  const timeOfDayRef = useRef<number>(timeOfDayHours);
+  const autoCycleRef = useRef<boolean>(dayNightAutoCycle);
+  const onTimeOfDaySyncRef = useRef(onTimeOfDaySync);
+  const trackedVehicleIndexRef = useRef<number>(trackedVehicleIndex);
   const interactionToolRef = useRef<InteractionToolId>(interactionTool);
   const onWaterInteractRef = useRef(onWaterInteract);
+  const selectedRoadHitRef = useRef<RoadHitInfo | null>(selectedRoadHit);
+  const onSelectRoadRef = useRef(onSelectRoad);
+  const onWorldLifeSyncRef = useRef(onWorldLifeSync);
+  const onSubsystemsTelemetryRef = useRef(onSubsystemsTelemetry);
+  const explosionTriggerRef = useRef<number>(explosionTrigger);
+  const lastExplosionTriggerRef = useRef<number>(explosionTrigger);
+  const caveCarveTriggerRef = useRef<number>(caveCarveTrigger);
+  const lastCaveCarveTriggerRef = useRef<number>(caveCarveTrigger);
   const audioEnabledRef = useRef<boolean>(audioEnabled);
   const soundscapeRef = useRef<HydroSoundscape | null>(null);
   const usvHullGroupRef = useRef<THREE.Group | null>(null);
@@ -362,12 +427,52 @@ export default function TwinViewport({
   }, [weatherPreset]);
 
   useEffect(() => {
+    timeOfDayRef.current = normalizeHours(timeOfDayHours);
+  }, [timeOfDayHours]);
+
+  useEffect(() => {
+    autoCycleRef.current = dayNightAutoCycle;
+  }, [dayNightAutoCycle]);
+
+  useEffect(() => {
+    onTimeOfDaySyncRef.current = onTimeOfDaySync;
+  }, [onTimeOfDaySync]);
+
+  useEffect(() => {
+    trackedVehicleIndexRef.current = trackedVehicleIndex;
+  }, [trackedVehicleIndex]);
+
+  useEffect(() => {
     interactionToolRef.current = interactionTool;
   }, [interactionTool]);
 
   useEffect(() => {
     onWaterInteractRef.current = onWaterInteract;
   }, [onWaterInteract]);
+
+  useEffect(() => {
+    selectedRoadHitRef.current = selectedRoadHit;
+  }, [selectedRoadHit]);
+
+  useEffect(() => {
+    onSelectRoadRef.current = onSelectRoad;
+  }, [onSelectRoad]);
+
+  useEffect(() => {
+    onWorldLifeSyncRef.current = onWorldLifeSync;
+  }, [onWorldLifeSync]);
+
+  useEffect(() => {
+    onSubsystemsTelemetryRef.current = onSubsystemsTelemetry;
+  }, [onSubsystemsTelemetry]);
+
+  useEffect(() => {
+    explosionTriggerRef.current = explosionTrigger;
+  }, [explosionTrigger]);
+
+  useEffect(() => {
+    caveCarveTriggerRef.current = caveCarveTrigger;
+  }, [caveCarveTrigger]);
 
   useEffect(() => {
     onInvalidPlacedModelRef.current = onInvalidPlacedModel;
@@ -670,6 +775,10 @@ export default function TwinViewport({
     const rainSystem = createWeatherRainSystem(isSoftwareGl);
     scene.add(rainSystem.group);
     let appliedWeatherId: WeatherPresetId | null = null;
+    let lastAppliedHourQuant = -999;
+    let currentSimHour = normalizeHours(timeOfDayRef.current);
+    let lastSyncedHourTs = 0;
+    let lastSyncedHourVal = -999;
 
     const pmremGenerator = new THREE.PMREMGenerator(renderer);
     const roomEnv = new RoomEnvironment();
@@ -763,10 +872,36 @@ export default function TwinViewport({
       isSoftwareGl
     );
     scene.add(urbanAndCoastSystem.group);
+    const urbanCamAnchors = resolveUrbanCameraAnchors(urbanAndCoastSystem.plan, mountScenario);
 
     // 3D Landslide boulders, uprooted trunks, dust cloud & flood bore wave
     const landslideSystem = createLandslideSystem(mountScenario, maxAnisotropy);
     scene.add(landslideSystem.group);
+
+    // Upgraded AAA Subsystems: Jolt 6-DOF Physics + SoftBody, Transvoxel SDF Cave, Effekseer VFX, Recast TileCache
+    const physicsWorld = createPhysicsWorld(isSoftwareGl ? 120 : 240);
+    // Anchor two Verlet soft-body rescue wind banners flanking the cavern massif & hilltop terrace
+    const cvCenterX = -565;
+    const cvCenterZ = macroRiverCenterZ(0, mountScenario.id) - 148;
+    const cvBaseY = sampleMacroTerrainMeshY(cvCenterX, cvCenterZ, mountScenario).y - 3.5;
+    physicsWorld.softBodies.push(
+      createSoftBodyBanner('banner-cave-portal', cvCenterX + 34, cvBaseY + 11.5, cvCenterZ + 12, 6, 4, 0.7),
+      createSoftBodyBanner('banner-ridge', cvCenterX - 32, cvBaseY + 13.5, cvCenterZ - 14, 6, 4, 0.7)
+    );
+
+    const navCrowdSystem = createNavCrowdSystem(64);
+    const vfxSystem = createVfxSystem(isSoftwareGl);
+    scene.add(vfxSystem.group);
+
+    const voxelCaveSystem = createVoxelCaveVisualSystem(
+      mountScenario,
+      physicsWorld,
+      maxAnisotropy,
+      isSoftwareGl
+    );
+    scene.add(voxelCaveSystem.group);
+    let lastSubsysSyncTs = -1;
+    let lastExplodeIdx = 0;
 
     // Arch-gravity concrete dam & spillway blocking Muzlik Ko'li outlet
     const damInfo = getGlacialDamInfo(mountScenario);
@@ -1013,7 +1148,20 @@ export default function TwinViewport({
     waterSystem.addDrop(mountScenario.usvStart.x, mountScenario.usvStart.z, 0.036, 0.028);
     waterSystem.addDrop(mountScenario.humanStart.x, mountScenario.humanStart.z, 0.028, 0.024);
 
+    const roadPickTargets: THREE.Object3D[] = [
+      ...urbanAndCoastSystem.pickableRoadMeshes,
+      terrainMesh,
+    ];
+    let pointerDownX = 0;
+    let pointerDownY = 0;
+    let pointerDownActive = false;
+
     const onPointerRipple = (e: PointerEvent) => {
+      if (e.type === 'pointerdown' && e.button === 0) {
+        pointerDownX = e.clientX;
+        pointerDownY = e.clientY;
+        pointerDownActive = true;
+      }
       if (e.type === 'pointermove' && e.buttons !== 1) return;
       const rect = renderer.domElement.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return;
@@ -1035,8 +1183,36 @@ export default function TwinViewport({
         }
       }
     };
+
+    const onPointerRoadPick = (e: PointerEvent) => {
+      if (!pointerDownActive || e.button !== 0) {
+        pointerDownActive = false;
+        return;
+      }
+      pointerDownActive = false;
+      if (interactionToolRef.current !== 'view') return;
+      if (Math.hypot(e.clientX - pointerDownX, e.clientY - pointerDownY) >= 6) return;
+
+      const rect = renderer.domElement.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      _pointerNdc.set(
+        ((e.clientX - rect.left) / rect.width) * 2 - 1,
+        -((e.clientY - rect.top) / rect.height) * 2 + 1
+      );
+      _raycaster.setFromCamera(_pointerNdc, camera);
+      const hits = _raycaster.intersectObjects(roadPickTargets, false);
+      if (hits.length === 0) {
+        onSelectRoadRef.current?.(null);
+        return;
+      }
+      const pt = hits[0].point;
+      const roadHit = findNearestRoadAt(pt.x, pt.z, mountScenario, 24);
+      onSelectRoadRef.current?.(roadHit);
+    };
+
     renderer.domElement.addEventListener('pointerdown', onPointerRipple);
     renderer.domElement.addEventListener('pointermove', onPointerRipple);
+    renderer.domElement.addEventListener('pointerup', onPointerRoadPick);
 
     // Dynamic obstacle registry (supports live obstacle count 0..12, drifting tree trunks, & landslide deposits)
     const obstacleGroup = new THREE.Group();
@@ -1428,6 +1604,7 @@ export default function TwinViewport({
     let swTickCounter = 0;
     let ambientWorldLife = simStateRef.current.worldLife;
     let lastSimLifeRef = simStateRef.current.worldLife;
+    let lastSyncedLifeTs = -1;
 
     function afterDraw(cb: () => void) {
       if (disposed || isContextLost || isRendererContextLost(renderer)) return;
@@ -1665,46 +1842,64 @@ export default function TwinViewport({
         Math.min(combinedOvertop > 0.05 ? 24.5 : 16.0, rawReservoirDelta)
       );
 
-      const activeWeather = WEATHER_PRESETS[weatherPresetRef.current] ?? WEATHER_PRESETS.clear;
-      if (appliedWeatherId !== activeWeather.id) {
-        appliedWeatherId = activeWeather.id;
-        _weatherSunDir.set(
-          activeWeather.sunDir[0],
-          activeWeather.sunDir[1],
-          activeWeather.sunDir[2]
-        ).normalize();
+      if (autoCycleRef.current) {
+        currentSimHour = normalizeHours(currentSimHour + dt * 0.45);
+        timeOfDayRef.current = currentSimHour;
+        if (
+          onTimeOfDaySyncRef.current &&
+          elapsed - lastSyncedHourTs >= 0.25 &&
+          Math.abs(currentSimHour - lastSyncedHourVal) >= 0.02
+        ) {
+          lastSyncedHourTs = elapsed;
+          lastSyncedHourVal = currentSimHour;
+          onTimeOfDaySyncRef.current(currentSimHour);
+        }
+      } else {
+        currentSimHour = normalizeHours(timeOfDayRef.current);
+      }
+
+      const activeWeatherId = weatherPresetRef.current;
+      const atmos = computeAtmosphereState(currentSimHour, activeWeatherId, _atmosphereState);
+      if (
+        appliedWeatherId !== activeWeatherId ||
+        Math.abs(currentSimHour - lastAppliedHourQuant) > 0.008
+      ) {
+        appliedWeatherId = activeWeatherId;
+        lastAppliedHourQuant = currentSimHour;
+        _weatherSunDir.set(atmos.sunDir[0], atmos.sunDir[1], atmos.sunDir[2]).normalize();
         skyDome.setAtmosphere({
           sunDir: _weatherSunDir,
-          horizonHex: activeWeather.horizonHex,
-          zenithHex: activeWeather.zenithHex,
-          midSkyHex: activeWeather.midSkyHex,
-          cloudCover: activeWeather.cloudCover,
-          cloudDarkness: activeWeather.cloudDarkness,
+          horizonHex: atmos.horizonHex,
+          zenithHex: atmos.zenithHex,
+          midSkyHex: atmos.midSkyHex,
+          cloudCover: atmos.cloudCover,
+          cloudDarkness: atmos.cloudDarkness,
         });
         sunLight.position.copy(_weatherSunDir).multiplyScalar(560);
-        sunLight.color.setHex(activeWeather.sunColorHex);
-        hemiLight.color.setHex(activeWeather.hemiSkyHex);
-        hemiLight.groundColor.setHex(activeWeather.hemiGroundHex);
-        rimLight.intensity = activeWeather.rimIntensity;
-        renderer.setClearColor(activeWeather.horizonHex, 1);
-        (scene.background as THREE.Color).setHex(activeWeather.horizonHex);
+        sunLight.color.setHex(atmos.sunColorHex);
+        hemiLight.color.setHex(atmos.hemiSkyHex);
+        hemiLight.groundColor.setHex(atmos.hemiGroundHex);
+        rimLight.intensity = atmos.rimIntensity;
+        renderer.setClearColor(atmos.horizonHex, 1);
+        (scene.background as THREE.Color).setHex(atmos.horizonHex);
         const fog = scene.fog as THREE.FogExp2 | null;
         if (fog) {
-          fog.color.setHex(activeWeather.horizonHex);
-          fog.density = activeWeather.fogDensity;
+          fog.color.setHex(atmos.horizonHex);
+          fog.density = atmos.fogDensity;
         }
-        renderer.toneMappingExposure = activeWeather.exposure;
+        renderer.toneMappingExposure = atmos.exposure;
       }
 
       const lightningFlash = rainSystem.update(
         camera.position,
         dt,
         elapsed,
-        activeWeather.rainIntensity,
-        sim.config.windSpeedMps
+        atmos.rainIntensity,
+        sim.config.windSpeedMps,
+        atmos.nightLightFactor
       );
-      sunLight.intensity = activeWeather.sunIntensity + lightningFlash * 2.4;
-      hemiLight.intensity = activeWeather.hemiIntensity + lightningFlash * 1.1;
+      sunLight.intensity = atmos.sunIntensity + lightningFlash * 2.4;
+      hemiLight.intensity = atmos.hemiIntensity + lightningFlash * 1.1;
 
       skyDome.update(elapsed);
       watershedWater.update(
@@ -1723,7 +1918,13 @@ export default function TwinViewport({
         damInputsRef.current?.spillwayGateOpenPct,
         damTelemetryRef.current?.sluiceJetVelocityMps
       );
-      oceanSystem.update(elapsed, sim.config.windSpeedMps, sim.config.sunGlare);
+      const coastalSurgeM = computeCoastalSurgeM(
+        floodRise,
+        sim.landslide.active,
+        sim.hydrologicalMode,
+        activeWeatherId
+      );
+      oceanSystem.update(elapsed, sim.config.windSpeedMps, sim.config.sunGlare, coastalSurgeM);
       landslideSystem.update(sim.landslide, elapsed, sim.scenario);
 
       if (sim.worldLife !== lastSimLifeRef) {
@@ -1738,10 +1939,113 @@ export default function TwinViewport({
           dt,
           floodRise,
           sim.landslide.active,
-          sim.hydrologicalMode
+          sim.hydrologicalMode,
+          sim.scenario.obstacles.map((o) => ({ x: o.x, z: o.z, radiusM: o.radius })),
+          sim.roadblocks,
+          sim.manualEvacuation,
+          activeWeatherId
         );
       }
-      urbanAndCoastSystem.update(ambientWorldLife, elapsed);
+
+      if (onWorldLifeSyncRef.current && elapsed - lastSyncedLifeTs >= 0.25) {
+        lastSyncedLifeTs = elapsed;
+        onWorldLifeSyncRef.current(ambientWorldLife);
+      }
+
+      let activeRoadHighlight: RoadSelectionHighlight | null = null;
+      const selRoad = selectedRoadHitRef.current;
+      if (selRoad) {
+        _selectedRoadHighlight.x = selRoad.x;
+        _selectedRoadHighlight.y = selRoad.y;
+        _selectedRoadHighlight.z = selRoad.z;
+        _selectedRoadHighlight.isClosed = sim.roadblocks.some(
+          (rb) =>
+            rb.roadId === selRoad.roadId &&
+            (selRoad.isBridge || Math.hypot(rb.x - selRoad.x, rb.z - selRoad.z) <= 34)
+        );
+        activeRoadHighlight = _selectedRoadHighlight;
+      }
+
+      urbanAndCoastSystem.update(
+        ambientWorldLife,
+        elapsed,
+        atmos.nightLightFactor,
+        atmos.wetness,
+        lightningFlash,
+        sim.roadblocks,
+        activeRoadHighlight
+      );
+
+      // Process real-time destruction & voxel carve triggers
+      if (explosionTriggerRef.current !== lastExplosionTriggerRef.current) {
+        lastExplosionTriggerRef.current = explosionTriggerRef.current;
+        const cv = voxelCaveSystem.volume;
+        const ang = lastExplodeIdx * 1.15;
+        const ex = cv.centerX + Math.cos(ang) * 14;
+        const ey = cv.originY + 10.5 + (lastExplodeIdx % 2) * 3.5;
+        const ez = cv.centerZ + Math.sin(ang) * 12;
+        lastExplodeIdx++;
+        vfxSystem.spawnExplosion(ex, ey, ez, 1.15);
+        spawnDebrisBurst(physicsWorld, ex, ey, ez, isSoftwareGl ? 20 : 38, 24, 300 + lastExplodeIdx * 19, true, 8.2);
+      }
+
+      if (caveCarveTriggerRef.current !== lastCaveCarveTriggerRef.current) {
+        lastCaveCarveTriggerRef.current = caveCarveTriggerRef.current;
+        const cv = voxelCaveSystem.volume;
+        const ang = cv.carveOpsCount * 1.4;
+        const cx = cv.centerX + Math.cos(ang) * 9;
+        const cy = cv.originY + 9.2 + (cv.carveOpsCount % 3) * 2.2;
+        const cz = cv.centerZ + Math.sin(ang) * 8;
+        voxelCaveSystem.carveAt(cx, cy, cz, 8.5);
+        navCrowdSystem.invalidateRegion(cx, cz, 18, 0.3);
+        vfxSystem.spawnExplosion(cx, cy, cz, 0.72);
+        spawnDebrisBurst(physicsWorld, cx, cy, cz, isSoftwareGl ? 10 : 18, 16, 800 + cv.carveOpsCount * 31, false, 8.5);
+      }
+
+      // Drain Jolt ImpactDestructionEvents -> carve SDF cave + invalidate NavMesh tile cache
+      const impacts = drainImpactEvents(physicsWorld);
+      for (let i = 0; i < impacts.length; i++) {
+        const imp = impacts[i];
+        voxelCaveSystem.carveAt(imp.x, imp.y, imp.z, imp.craterRadiusM);
+        navCrowdSystem.invalidateRegion(imp.x, imp.z, imp.craterRadiusM * 2.2, 0.25);
+      }
+
+      navCrowdSystem.stepTileCache(2);
+      const wSample = sampleWindField(voxelCaveSystem.volume.centerX, voxelCaveSystem.volume.centerZ, sim.config, sim.scenario, elapsed);
+      const windX = wSample.vx * 0.75 + 1.5;
+      const windZ = wSample.vz * 0.75 + 0.8;
+      stepPhysicsWorld(physicsWorld, dt, sim.scenario, sim.config, elapsed, windX, windZ);
+      voxelCaveSystem.syncPhysicsVisuals(physicsWorld);
+      voxelCaveSystem.update(elapsed, atmos.nightLightFactor);
+      vfxSystem.update(dt);
+
+      if (onSubsystemsTelemetryRef.current && elapsed - lastSubsysSyncTs >= 0.35) {
+        lastSubsysSyncTs = elapsed;
+        const pStats = getPhysicsWorldStats(physicsWorld);
+        const vStats = voxelCaveSystem.getStats();
+        const nStats = navCrowdSystem.computeMetrics(ambientWorldLife.pedestrians);
+        const fxStats = vfxSystem.getStats();
+        onSubsystemsTelemetryRef.current({
+          activeRigidBodies: pStats.activeRigidBodies,
+          sleepingBodies: pStats.sleepingBodies,
+          totalDebrisSpawned: pStats.totalDebrisSpawned,
+          softBodyVertices: pStats.softBodyVertices,
+          carvedVolumeM3: vStats.carvedVolumeM3,
+          carveOpsCount: vStats.carveOpsCount,
+          rawVertexCount: vStats.rawVertexCount,
+          optimizedVertexCount: vStats.optimizedVertexCount,
+          dedupSavingsPct: vStats.dedupSavingsPct,
+          triangleCount: vStats.triangleCount,
+          navTilesTracked: nStats.totalTilesTracked,
+          navDirtyPending: nStats.dirtyTilesPending,
+          navRebuiltTotal: nStats.rebuiltTilesTotal,
+          crowdAgents: nStats.activeAgents,
+          crowdEvacuating: nStats.evacuatingAgents,
+          activeParticles: fxStats.activeParticles,
+          explosionsTriggered: fxStats.explosionsTriggered,
+          fpsEstimate: Math.min(120, Math.max(1, Math.round(1000 / Math.max(8, emaFrameMs)))),
+        });
+      }
 
       // Gentle buoyant heave on river-ocean confluence hydrographic buoys
       for (let bi = 0; bi < buoys.length; bi++) {
@@ -1894,7 +2198,7 @@ export default function TwinViewport({
       }
       rescueLights.update({
         elapsed,
-        beaconBoost: activeWeather.beaconBoost,
+        beaconBoost: atmos.beaconBoost,
         droneWorldPos: _droneLightPos,
         droneTargetPos: hasTargetLock ? _droneLightTarget : null,
         usvWorldPos: _usvLightPos,
@@ -1906,7 +2210,7 @@ export default function TwinViewport({
 
       // Update procedural Web Audio soundscape & SAR milestone chimes
       soundscape.update({
-        rainIntensity: activeWeather.rainIntensity,
+        rainIntensity: atmos.rainIntensity,
         windSpeedMps: sim.config.windSpeedMps,
         currentSpeedMps: coupledCurrentSpeed,
         floodWaterRiseM: effectiveFloodRise,
@@ -2043,6 +2347,7 @@ export default function TwinViewport({
         transitionActiveRef.current ||
         preset === 'drone_chase' ||
         preset === 'usv_chase' ||
+        preset === 'follow_vehicle' ||
         preset === 'target_focus'
       ) {
         if (preset === 'overview') {
@@ -2090,6 +2395,37 @@ export default function TwinViewport({
           const bc = urbanAndCoastSystem.plan.coastAnchors.bridgeCenter;
           _camGoal.set(fc.x - 240, 145, fc.z + 240);
           _targetGoal.set((fc.x + bc.x) * 0.5 + 30, 22, (fc.z + bc.z) * 0.48);
+        } else if (preset === 'street_level') {
+          const a = urbanCamAnchors.streetLevel;
+          _camGoal.set(a.posX, a.posY, a.posZ);
+          _targetGoal.set(a.targetX, a.targetY, a.targetZ);
+        } else if (preset === 'bridge_view') {
+          const a = urbanCamAnchors.bridgeView;
+          _camGoal.set(a.posX, a.posY, a.posZ);
+          _targetGoal.set(a.targetX, a.targetY, a.targetZ);
+        } else if (preset === 'voxel_cave') {
+          const cv = voxelCaveSystem.volume;
+          _camGoal.set(cv.centerX + 82, cv.originY + 34, cv.centerZ + 78);
+          _targetGoal.set(cv.centerX, cv.originY + 12, cv.centerZ);
+        } else if (preset === 'follow_vehicle') {
+          const vehs = ambientWorldLife.vehicles;
+          if (vehs.length > 0) {
+            const idx =
+              ((trackedVehicleIndexRef.current % vehs.length) + vehs.length) % vehs.length;
+            const v = vehs[idx];
+            const fx = Math.cos(v.headingRad);
+            const fz = Math.sin(v.headingRad);
+            const camX = v.x - fx * 17;
+            const camZ = v.z - fz * 17;
+            const groundBelow = macroTerrainHeightAt(camX, camZ, mountScenario);
+            const camY = Math.max(v.y + 6.8, groundBelow + 4.8);
+            _camGoal.set(camX, camY, camZ);
+            _targetGoal.set(v.x + fx * 10, v.y + 1.4, v.z + fz * 10);
+          } else {
+            const a = urbanCamAnchors.streetLevel;
+            _camGoal.set(a.posX, a.posY, a.posZ);
+            _targetGoal.set(a.targetX, a.targetY, a.targetZ);
+          }
         } else if (preset === 'custom_point' && customPointRef.current) {
           const cx = customPointRef.current.x;
           const cz = customPointRef.current.z;
@@ -2143,6 +2479,9 @@ export default function TwinViewport({
           preset === 'river_ponds' ||
           preset === 'coastal_resort' ||
           preset === 'foothill_city' ||
+          preset === 'street_level' ||
+          preset === 'bridge_view' ||
+          preset === 'voxel_cave' ||
           preset === 'custom_point' ||
           preset === 'tactical_top'
         ) {
@@ -2387,6 +2726,7 @@ export default function TwinViewport({
       detachContextHandlers();
       renderer.domElement.removeEventListener('pointerdown', onPointerRipple);
       renderer.domElement.removeEventListener('pointermove', onPointerRipple);
+      renderer.domElement.removeEventListener('pointerup', onPointerRoadPick);
       controls.removeEventListener('start', onControlStart);
       window.removeEventListener('resize', onResize);
       controls.dispose();
@@ -2402,6 +2742,8 @@ export default function TwinViewport({
       polyhavenNature.dispose();
       urbanAndCoastSystem.dispose();
       landslideSystem.dispose();
+      voxelCaveSystem.dispose();
+      vfxSystem.dispose();
       damSystem.dispose();
       for (const grp of obstacleRegistry.values()) {
         disposeObjectGroup(grp);

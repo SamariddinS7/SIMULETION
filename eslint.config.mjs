@@ -8,7 +8,7 @@ const __dirname = path.dirname(__filename);
 
 export default defineConfig([
     {
-        ignores: ["public/draco/**"],
+        ignores: ["public/draco/**", ".next/**"],
     },
     {
         extends: [...next],

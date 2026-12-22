@@ -765,6 +765,7 @@ export function generateBasinVegetationPlan(
     const coastX = macroCoastlineX(z, scenario.id);
     if (x > coastX - 180) continue;
     if (isInsideDamClearance(x, z, scenario)) continue;
+    if (isInsideUrbanOrCoastalInfrastructure(x, z, scenario)) continue;
 
     if (!isLakeShore) {
       const cz = macroRiverCenterZ(x, scenario.id);

@@ -2,10 +2,13 @@
 
 import React from 'react';
 import { TelemetryTimeSeriesPoint } from '@/lib/hydro/physics/WaterMeasurements';
+import type { UiLanguage } from '@/lib/sim/types';
 
 interface MiniChartProps {
   title: string;
   unit: string;
+  minLabel: string;
+  maxLabel: string;
   data: TelemetryTimeSeriesPoint[];
   series: Array<{
     label: string;
@@ -14,7 +17,7 @@ interface MiniChartProps {
   }>;
 }
 
-function MiniTimeChart({ title, unit, data, series }: MiniChartProps) {
+function MiniTimeChart({ title, unit, minLabel, maxLabel, data, series }: MiniChartProps) {
   const width = 260;
   const height = 74;
   const padX = 6;
@@ -91,7 +94,9 @@ function MiniTimeChart({ title, unit, data, series }: MiniChartProps) {
         ))}
       </svg>
       <div className="flex items-center justify-between text-[9px] font-mono text-slate-500 mt-1">
-        <span>min {minV.toFixed(1)}</span>
+        <span>
+          {minLabel} {minV.toFixed(1)}
+        </span>
         <div className="flex items-center gap-2">
           {series.map((s) => (
             <span key={s.label} className="flex items-center gap-1">
@@ -103,7 +108,9 @@ function MiniTimeChart({ title, unit, data, series }: MiniChartProps) {
             </span>
           ))}
         </div>
-        <span>max {maxV.toFixed(1)}</span>
+        <span>
+          {maxLabel} {maxV.toFixed(1)}
+        </span>
       </div>
     </div>
   );
@@ -111,44 +118,77 @@ function MiniTimeChart({ title, unit, data, series }: MiniChartProps) {
 
 export default function HydroTelemetryCharts({
   history,
+  uiLang = 'uz',
 }: {
   history: TelemetryTimeSeriesPoint[];
+  uiLang?: UiLanguage;
 }) {
+  const isUz = uiLang === 'uz';
+  const minLabel = isUz ? 'min' : 'min';
+  const maxLabel = isUz ? 'maks' : 'max';
+
   return (
-    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-2.5">
+    <div
+      data-testid="hydro-telemetry-charts"
+      className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-2.5"
+    >
       <MiniTimeChart
-        title="Water Elevation"
+        title={isUz ? 'Suv sathi' : 'Water Elevation'}
         unit="m"
+        minLabel={minLabel}
+        maxLabel={maxLabel}
         data={history}
         series={[
-          { label: 'Pool', color: '#22d3ee', accessor: (p) => p.poolElevationM },
-          { label: 'Tail', color: '#38bdf8', accessor: (p) => p.tailwaterElevationM },
+          { label: isUz ? 'Hovuz' : 'Pool', color: '#22d3ee', accessor: (p) => p.poolElevationM },
+          {
+            label: isUz ? 'Pastki' : 'Tail',
+            color: '#38bdf8',
+            accessor: (p) => p.tailwaterElevationM,
+          },
         ]}
       />
       <MiniTimeChart
-        title="Discharge Q"
+        title={isUz ? 'Suv sarfi Q' : 'Discharge Q'}
         unit="m³/s"
+        minLabel={minLabel}
+        maxLabel={maxLabel}
         data={history}
         series={[
-          { label: 'In', color: '#34d399', accessor: (p) => p.qInflowM3s },
-          { label: 'Out', color: '#fbbf24', accessor: (p) => p.qOutflowTotalM3s },
+          { label: isUz ? 'Kirish' : 'In', color: '#34d399', accessor: (p) => p.qInflowM3s },
+          { label: isUz ? 'Chiqish' : 'Out', color: '#fbbf24', accessor: (p) => p.qOutflowTotalM3s },
         ]}
       />
       <MiniTimeChart
-        title="Flow Speed & Gates"
+        title={isUz ? 'Oqim va darvozalar' : 'Flow Speed & Gates'}
         unit=""
+        minLabel={minLabel}
+        maxLabel={maxLabel}
         data={history}
         series={[
-          { label: 'Vmax m/s', color: '#f87171', accessor: (p) => p.maxVelocityMps },
-          { label: 'Gate %', color: '#a78bfa', accessor: (p) => p.gateAvgOpenPct },
+          {
+            label: 'Vmax m/s',
+            color: '#f87171',
+            accessor: (p) => p.maxVelocityMps,
+          },
+          {
+            label: isUz ? 'Darvoza %' : 'Gate %',
+            color: '#a78bfa',
+            accessor: (p) => p.gateAvgOpenPct,
+          },
         ]}
       />
       <MiniTimeChart
-        title="Reservoir Volume"
+        title={isUz ? 'Suv ombori hajmi' : 'Reservoir Volume'}
         unit="Mm³"
+        minLabel={minLabel}
+        maxLabel={maxLabel}
         data={history}
         series={[
-          { label: 'Vol', color: '#60a5fa', accessor: (p) => p.reservoirVolumeM3 / 1e6 },
+          {
+            label: isUz ? 'Hajm' : 'Vol',
+            color: '#60a5fa',
+            accessor: (p) => p.reservoirVolumeM3 / 1e6,
+          },
         ]}
       />
     </div>
