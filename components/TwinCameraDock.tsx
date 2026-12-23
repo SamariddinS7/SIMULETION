@@ -25,6 +25,7 @@ import {
   X,
 } from 'lucide-react';
 import type { CameraPreset } from '@/components/TwinViewport';
+import type { GraphicsQualityPreset } from '@/lib/three/graphicsQuality';
 import { DetectorToneIcon } from '@/components/SituationDetectorList';
 import { formatClockHHMM } from '@/lib/sim/atmosphere';
 import { UI_STRINGS } from '@/lib/i18n/ui';
@@ -86,6 +87,9 @@ interface TwinCameraDockProps {
   onExportJson: () => void;
   onSyncLiveWeather: () => void;
   liveWeatherActive: boolean;
+  graphicsQuality: GraphicsQualityPreset;
+  onSetGraphicsQuality: (quality: GraphicsQualityPreset) => void;
+  softwareGlActive: boolean;
   uiLang: UiLanguage;
 }
 
@@ -138,6 +142,9 @@ export default function TwinCameraDock({
   onExportJson,
   onSyncLiveWeather,
   liveWeatherActive,
+  graphicsQuality,
+  onSetGraphicsQuality,
+  softwareGlActive,
   uiLang,
 }: TwinCameraDockProps) {
   const t = UI_STRINGS[uiLang];
@@ -627,6 +634,39 @@ export default function TwinCameraDock({
                       {label}
                     </button>
                   ))}
+                </div>
+
+                <div className="flex items-center gap-1 bg-[#07090E] p-1 rounded-lg border border-slate-800">
+                  <span className="text-[11px] text-slate-400 px-1">{t.graphicsQuality}:</span>
+                  {(
+                    [
+                      ['low', t.qualityLow],
+                      ['medium', t.qualityMedium],
+                      ['high', t.qualityHigh],
+                    ] as const
+                  ).map(([qId, label]) => (
+                    <button
+                      key={qId}
+                      type="button"
+                      data-quality-preset={qId}
+                      onClick={() => onSetGraphicsQuality(qId)}
+                      className={`px-2 py-0.5 text-[11px] font-medium rounded transition-colors whitespace-nowrap ${
+                        graphicsQuality === qId
+                          ? 'bg-slate-800 text-cyan-300'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                  {softwareGlActive && (
+                    <span
+                      data-testid="software-gl-badge"
+                      className="text-[10px] font-mono text-amber-300/90 px-1 whitespace-nowrap"
+                    >
+                      {t.qualitySoftwareNote}
+                    </span>
+                  )}
                 </div>
 
                 <div className="flex items-center gap-1">

@@ -121,6 +121,11 @@ import {
   evaluateHydraulicTelemetry,
   stepReservoirSimulation,
 } from '@/lib/dam/physics';
+import {
+  GraphicsQualityPreset,
+  loadGraphicsQualityPreset,
+  saveGraphicsQualityPreset,
+} from '@/lib/three/graphicsQuality';
 
 const CUSTOM_USV_DISMISSED_KEY = 'hydrotwin-custom-usv-dismissed-v1';
 
@@ -206,6 +211,10 @@ export default function DigitalTwinApp() {
   const [trackedVehicleIndex, setTrackedVehicleIndex] = useState<number>(0);
   const [interactionTool, setInteractionTool] = useState<InteractionToolId>('view');
   const [uiLang, setUiLang] = useState<UiLanguage>('uz');
+  const [graphicsQuality, setGraphicsQuality] = useState<GraphicsQualityPreset>(() =>
+    loadGraphicsQualityPreset()
+  );
+  const [softwareGlActive, setSoftwareGlActive] = useState(false);
   const [audioEnabled, setAudioEnabled] = useState(false);
   const [queuePanelOpen, setQueuePanelOpen] = useState(false);
   const [hazardKind, setHazardKind] = useState<'debris' | 'rock'>('debris');
@@ -748,6 +757,11 @@ export default function DigitalTwinApp() {
     setReplayPlaying(true);
   };
 
+  const handleSetGraphicsQuality = useCallback((nextQuality: GraphicsQualityPreset) => {
+    setGraphicsQuality(nextQuality);
+    saveGraphicsQualityPreset(nextQuality);
+  }, []);
+
   const handleConfirmHumanReview = () => {
     const updated = {
       ...simStateRef.current,
@@ -1067,6 +1081,8 @@ export default function DigitalTwinApp() {
         onSubsystemsTelemetry={setSubsystemsTelemetry}
         explosionTrigger={explosionTrigger}
         caveCarveTrigger={caveCarveTrigger}
+        graphicsQuality={graphicsQuality}
+        onSoftwareGlDetected={setSoftwareGlActive}
         uiLang={uiLang}
         audioEnabled={audioEnabled}
       />
@@ -1430,6 +1446,9 @@ export default function DigitalTwinApp() {
         onExportJson={handleExportJson}
         onSyncLiveWeather={handleSyncLiveWeather}
         liveWeatherActive={liveWeatherActive}
+        graphicsQuality={graphicsQuality}
+        onSetGraphicsQuality={handleSetGraphicsQuality}
+        softwareGlActive={softwareGlActive}
         uiLang={uiLang}
       />
 

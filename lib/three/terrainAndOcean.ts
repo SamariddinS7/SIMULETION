@@ -20,6 +20,7 @@ import {
   upperRiverSurfaceY,
 } from '../sim/hydrology';
 import { ScenarioDefinition } from '../sim/types';
+import type { PbrMaterialSuite } from './pbrMaterials';
 
 // Non-linear signed stretch concentrates vertex density inside the active SAR rescue valley
 function signedStretch(u: number, halfExtent: number, power: number): number {
@@ -38,7 +39,8 @@ export function buildMacroTerrainMesh(
     map: THREE.CanvasTexture;
     normalMap?: THREE.CanvasTexture;
     roughnessMap?: THREE.CanvasTexture;
-  }
+  },
+  pbrSuite?: PbrMaterialSuite
 ): THREE.Mesh {
   const grid = getMacroTerrainGrid(scenario);
   const segX = grid.segX;
@@ -136,6 +138,14 @@ export function buildMacroTerrainMesh(
     roughness: 0.90,
     metalness: 0.02,
   });
+  if (pbrSuite) {
+    pbrSuite.bindMaterial('wet_soil', mat, {
+      albedo: false,
+      normal: true,
+      roughness: true,
+      normalScale: 0.68,
+    });
+  }
 
   const damZ = getGlacialDamInfo(scenario).z;
   mat.onBeforeCompile = (shader) => {

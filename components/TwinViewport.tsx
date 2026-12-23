@@ -52,6 +52,17 @@ import { RealisticWaterSystem } from '@/lib/three/waterSystem';
 import { createLandslideSystem } from '@/lib/three/landslideSystem';
 import { createWeatherRainSystem } from '@/lib/three/weatherEffects';
 import { createRescueLightsSystem } from '@/lib/three/rescueLights';
+import {
+  GraphicsQualityPreset,
+  ResolvedGraphicsQuality,
+  resolveGraphicsQuality,
+} from '@/lib/three/graphicsQuality';
+import { createPbrMaterialSuite, PbrMaterialSuite } from '@/lib/three/pbrMaterials';
+import { createCsmShadowController, CsmShadowController } from '@/lib/three/csmShadowSystem';
+import {
+  createPostProcessController,
+  PostProcessController,
+} from '@/lib/three/postProcessSystem';
 import { HydroSoundscape } from '@/lib/audio/soundscape';
 import { buildGlacialLakeDamSystem } from '@/lib/three/damSystem';
 import { UI_STRINGS } from '@/lib/i18n/ui';
@@ -165,6 +176,8 @@ interface TwinViewportProps {
   onSubsystemsTelemetry?: (telemetry: EngineSubsystemsTelemetry) => void;
   explosionTrigger?: number;
   caveCarveTrigger?: number;
+  graphicsQuality?: GraphicsQualityPreset;
+  onSoftwareGlDetected?: (isSoftwareGl: boolean) => void;
   uiLang?: UiLanguage;
   audioEnabled?: boolean;
 }
@@ -357,6 +370,8 @@ export default function TwinViewport({
   onSubsystemsTelemetry,
   explosionTrigger = 0,
   caveCarveTrigger = 0,
+  graphicsQuality = 'high',
+  onSoftwareGlDetected,
   uiLang = 'uz',
   audioEnabled = false,
 }: TwinViewportProps) {
@@ -418,6 +433,15 @@ export default function TwinViewport({
     null
   );
   const damSystemRef = useRef<ReturnType<typeof buildGlacialLakeDamSystem> | null>(null);
+  const graphicsQualityRef = useRef<GraphicsQualityPreset>(graphicsQuality);
+  const resolvedQualityRef = useRef<ResolvedGraphicsQuality>(
+    resolveGraphicsQuality(graphicsQuality, false)
+  );
+  const onSoftwareGlDetectedRef = useRef(onSoftwareGlDetected);
+  const pbrSuiteRef = useRef<PbrMaterialSuite | null>(null);
+  const csmControllerRef = useRef<CsmShadowController | null>(null);
+  const postProcessControllerRef = useRef<PostProcessController | null>(null);
+  const applyQualityRef = useRef<((preset: GraphicsQualityPreset) => void) | null>(null);
 
   useEffect(() => {
     audioEnabledRef.current = audioEnabled;
@@ -492,6 +516,15 @@ export default function TwinViewport({
     placedModelsRef.current = placedModels;
   }, [placedModels]);
 
+  useEffect(() => {
+    onSoftwareGlDetectedRef.current = onSoftwareGlDetected;
+  }, [onSoftwareGlDetected]);
+
+  useEffect(() => {
+    graphicsQualityRef.current = graphicsQuality;
+    applyQualityRef.current?.(graphicsQuality);
+  }, [graphicsQuality]);
+
   const syncDefaultDamVisibility = (
     scene: THREE.Scene,
     hasCustomDamUrl: boolean,
@@ -542,6 +575,7 @@ export default function TwinViewport({
         );
         damSystemRef.current?.alignOutflowToDam(profile.downstreamToeX);
         scene.add(model);
+        csmControllerRef.current?.registerObjectTree(model);
         customDamGroupRef.current = model;
       })
       .catch((err) => {
@@ -620,9 +654,22 @@ export default function TwinViewport({
       if (patchGroup) {
         for (const fp of footprints) {
           if (fp.sdfGrid) {
-            patchGroup.add(
-              buildFoundationPatchMesh(fp, scenarioDef, soilMapsRef.current ?? undefined)
+            const patchMesh = buildFoundationPatchMesh(
+              fp,
+              scenarioDef,
+              soilMapsRef.current ?? undefined
             );
+            const patchMat = patchMesh.material;
+            if (patchMat instanceof THREE.MeshStandardMaterial) {
+              pbrSuiteRef.current?.bindMaterial('wet_soil', patchMat, {
+                albedo: false,
+                normal: true,
+                roughness: true,
+                normalScale: 0.68,
+              });
+              csmControllerRef.current?.registerMaterial(patchMat);
+            }
+            patchGroup.add(patchMesh);
           }
         }
       }
@@ -691,6 +738,7 @@ export default function TwinViewport({
             }
           }
           containerGroup.add(group);
+          csmControllerRef.current?.registerObjectTree(group);
           registry.set(item.instanceId, { sig, group });
           didAddOrUpdate = true;
         } catch (err) {
@@ -737,6 +785,9 @@ export default function TwinViewport({
 
     // Cached session-wide software WebGL detection (avoids repeated probe contexts across StrictMode)
     const isSoftwareGl = detectSoftwareWebGL();
+    onSoftwareGlDetectedRef.current?.(isSoftwareGl);
+    let activeResolvedQuality = resolveGraphicsQuality(graphicsQualityRef.current, isSoftwareGl);
+    resolvedQualityRef.current = activeResolvedQuality;
 
     const width = container.clientWidth || window.innerWidth;
     const height = container.clientHeight || window.innerHeight;
@@ -754,11 +805,13 @@ export default function TwinViewport({
       return;
     }
     renderer.setSize(width, height);
-    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+    renderer.setPixelRatio(
+      isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, activeResolvedQuality.pixelRatioCap)
+    );
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.1;
-    renderer.shadowMap.enabled = !isSoftwareGl;
+    renderer.shadowMap.enabled = activeResolvedQuality.shadowsEnabled;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.domElement.style.display = 'block';
     renderer.domElement.style.width = '100%';
@@ -771,6 +824,7 @@ export default function TwinViewport({
     const horizonHex = 0x4c7391;
     const fogDensity = 0.000062;
     const sunDir = new THREE.Vector3(34, 38, -26).normalize();
+    _weatherSunDir.copy(sunDir);
     renderer.setClearColor(horizonHex, 1);
     scene.background = new THREE.Color(horizonHex);
     scene.fog = new THREE.FogExp2(horizonHex, fogDensity);
@@ -850,19 +904,24 @@ export default function TwinViewport({
     const lakeInfo = getMountainLakeInfo(mountScenario);
     const confluencePt = getRiverConfluencePoint(mountScenario);
     const maxAnisotropy = renderer.capabilities.getMaxAnisotropy();
+    const pbrSuite = createPbrMaterialSuite({
+      resolution: isSoftwareGl ? 256 : 512,
+      anisotropy: Math.min(maxAnisotropy, activeResolvedQuality.maxAnisotropyCap),
+    });
+    pbrSuiteRef.current = pbrSuite;
     const soilMaps = createRealisticSoilTextures(
       mountScenario.terrainColorHex,
       maxAnisotropy
     );
     soilMapsRef.current = soilMaps;
-    const terrainMesh = buildMacroTerrainMesh(mountScenario, soilMaps);
+    const terrainMesh = buildMacroTerrainMesh(mountScenario, soilMaps, pbrSuite);
     const macroGrid = getMacroTerrainGrid(mountScenario);
     terrainMesh.userData.baseHeights = Float32Array.from(macroGrid.heights);
     terrainMesh.userData.grid = macroGrid;
     terrainMeshRef.current = terrainMesh;
     scene.add(terrainMesh);
 
-    const rescueStation = buildRescueStation(mountScenario);
+    const rescueStation = buildRescueStation(mountScenario, pbrSuite);
     scene.add(rescueStation);
 
     const natureSystem = buildRealisticNatureEcosystem(mountScenario, maxAnisotropy);
@@ -879,7 +938,8 @@ export default function TwinViewport({
     const urbanAndCoastSystem = createUrbanAndCoastSystem(
       mountScenario,
       maxAnisotropy,
-      isSoftwareGl
+      isSoftwareGl,
+      pbrSuite
     );
     scene.add(urbanAndCoastSystem.group);
     const urbanCamAnchors = resolveUrbanCameraAnchors(urbanAndCoastSystem.plan, mountScenario);
@@ -962,6 +1022,7 @@ export default function TwinViewport({
           watershedWater.applyDamGeometryBounds(profile.upstreamWallXAt, profile.downstreamToeX);
           damSystem.alignOutflowToDam(profile.downstreamToeX);
           scene.add(model);
+          csmControllerRef.current?.registerObjectTree(model);
           customDamGroupRef.current = model;
         })
         .catch((err) => {
@@ -1005,6 +1066,7 @@ export default function TwinViewport({
               }
             }
             placedModelsGroup.add(group);
+            csmControllerRef.current?.registerObjectTree(group);
             const sig = `${item.modelId}:${item.x}:${item.y}:${item.z}:${item.targetSizeM}:${item.scaleMultiplier}:${item.rotationDeg}:${item.replaceDam}`;
             initialRegistry.set(item.instanceId, { sig, group });
           } catch (err) {
@@ -1044,9 +1106,22 @@ export default function TwinViewport({
           if (foundationPatchesGroupRef.current) {
             for (const fp of footprints) {
               if (fp.sdfGrid) {
-                foundationPatchesGroupRef.current.add(
-                  buildFoundationPatchMesh(fp, mountScenario, soilMapsRef.current ?? undefined)
+                const patchMesh = buildFoundationPatchMesh(
+                  fp,
+                  mountScenario,
+                  soilMapsRef.current ?? undefined
                 );
+                const patchMat = patchMesh.material;
+                if (patchMat instanceof THREE.MeshStandardMaterial) {
+                  pbrSuite.bindMaterial('wet_soil', patchMat, {
+                    albedo: false,
+                    normal: true,
+                    roughness: true,
+                    normalScale: 0.68,
+                  });
+                  csmControllerRef.current?.registerMaterial(patchMat);
+                }
+                foundationPatchesGroupRef.current.add(patchMesh);
               }
             }
           }
@@ -1375,7 +1450,7 @@ export default function TwinViewport({
       });
     };
     mountScenario.obstacles.forEach((obs) => {
-      const m = buildObstacleModel(obs);
+      const m = buildObstacleModel(obs, pbrSuite);
       obstacleRegistry.set(obs.id, m);
       obstacleGroup.add(m);
     });
@@ -1453,6 +1528,7 @@ export default function TwinViewport({
             waterSurfaceY: null,
           });
           droneRig.customDroneSlot.add(asset.scene);
+          csmControllerRef.current?.registerObjectTree(asset.scene);
           droneRig.customDroneSlot.visible = true;
           droneRig.bodyGroup.visible = false;
 
@@ -1546,6 +1622,7 @@ export default function TwinViewport({
             waterSurfaceY: 0.2833,
           });
           usvRig.customUsvSlot.add(asset.scene);
+          csmControllerRef.current?.registerObjectTree(asset.scene);
           usvRig.customUsvSlot.visible = true;
           usvRig.hullGroup.visible = false;
 
@@ -1663,10 +1740,56 @@ export default function TwinViewport({
     );
     scene.add(routeLine);
 
+    // Cascaded Shadow Maps (CSM) + GTAO Post-Processing Composer + Material Maker Override Manifest
+    const csmController = createCsmShadowController({
+      scene,
+      camera,
+      fallbackSunLight: sunLight,
+      initialQuality: activeResolvedQuality,
+    });
+    csmControllerRef.current = csmController;
+    csmController.registerObjectTree(terrainMesh);
+    csmController.registerObjectTree(rescueStation);
+    csmController.registerObjectTree(natureSystem.group);
+    csmController.registerObjectTree(polyhavenNature.group);
+    csmController.registerObjectTree(urbanAndCoastSystem.group);
+    csmController.registerObjectTree(landslideSystem.group);
+    csmController.registerObjectTree(voxelCaveSystem.group);
+    csmController.registerObjectTree(damSystem.group);
+    csmController.registerObjectTree(damSystem.outflowGroup);
+    csmController.registerObjectTree(obstacleGroup);
+    csmController.registerObjectTree(droneRig.group);
+    csmController.registerObjectTree(usvRig.group);
+    csmController.registerObjectTree(humanRig.group);
+    csmController.registerObjectTree(queuedHumanGroup);
+    csmController.registerObjectTree(confluenceMarkerGroup);
+    csmController.registerObjectTree(placedModelsGroup);
+    csmController.registerObjectTree(foundationPatchesGroup);
+
+    const postProcessController = createPostProcessController({
+      renderer,
+      scene,
+      camera,
+      initialWidth: width,
+      initialHeight: height,
+      initialQuality: activeResolvedQuality,
+    });
+    postProcessControllerRef.current = postProcessController;
+
     let frameId = 0;
     let disposed = false;
     let isContextLost = isRendererContextLost(renderer);
     let hasPreCompiled = false;
+    let lastSunColorHex = 0xfff1d6;
+
+    pbrSuite
+      .applyManifestOverrides('/textures/manifest.json')
+      .then(() => {
+        if (!disposed) {
+          csmController.registerObjectTree(terrainMesh);
+        }
+      })
+      .catch(() => {});
 
     const detachContextHandlers = attachWebGLContextHandlers(
       renderer,
@@ -1701,6 +1824,8 @@ export default function TwinViewport({
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
       waterSystem.resize(w, h);
+      csmController.updateFrustums();
+      postProcessController.resize(w, h, renderer.getPixelRatio());
     };
     onResize();
     window.addEventListener('resize', onResize);
@@ -1818,9 +1943,10 @@ export default function TwinViewport({
         _activeObsIds.add(obs.id);
         let mesh = obstacleRegistry.get(obs.id);
         if (!mesh) {
-          mesh = buildObstacleModel(obs);
+          mesh = buildObstacleModel(obs, pbrSuite);
           obstacleRegistry.set(obs.id, mesh);
           obstacleGroup.add(mesh);
+          csmController.registerObjectTree(mesh);
         }
         const bob =
           obs.kind === 'debris'
@@ -1937,7 +2063,8 @@ export default function TwinViewport({
         sim.effectiveCurrentSpeedMps + sweVelocityBoost * 0.35
       );
       const camDistSq = camera.position.lengthSq();
-      const enableCaustics = !isSoftwareGl && camDistSq < 380 * 380;
+      const enableCaustics =
+        resolvedQualityRef.current.causticsEnabled && !isSoftwareGl && camDistSq < 380 * 380;
 
       waterSystem.setFloodWave(effectiveFloodRise, effectiveSurgeFrontX);
 
@@ -2021,6 +2148,7 @@ export default function TwinViewport({
         });
         sunLight.position.copy(_weatherSunDir).multiplyScalar(560);
         sunLight.color.setHex(atmos.sunColorHex);
+        lastSunColorHex = atmos.sunColorHex;
         hemiLight.color.setHex(atmos.hemiSkyHex);
         hemiLight.groundColor.setHex(atmos.hemiGroundHex);
         rimLight.intensity = atmos.rimIntensity;
@@ -2044,6 +2172,7 @@ export default function TwinViewport({
       );
       sunLight.intensity = atmos.sunIntensity + lightningFlash * 2.4;
       hemiLight.intensity = atmos.hemiIntensity + lightningFlash * 1.1;
+      csmController.updateSun(_weatherSunDir, lastSunColorHex, sunLight.intensity);
 
       skyDome.update(elapsed);
       watershedWater.update(
@@ -2391,6 +2520,7 @@ export default function TwinViewport({
           rig.group.scale.setScalar(1.1);
           queuedHumanRegistry.set(qh.id, rig);
           queuedHumanGroup.add(rig.group);
+          csmController.registerObjectTree(rig.group);
         }
         rig.group.position.set(qh.x, qh.y + Math.sin(elapsed * 2.2 + qh.strokePhase) * 0.05, qh.z);
         rig.group.rotation.y = -qh.headingRad;
@@ -2702,6 +2832,8 @@ export default function TwinViewport({
         : null;
 
       windVectorSystem.setOnboardCameraMode(true);
+      const prevShadowAuto = renderer.shadowMap.autoUpdate;
+      renderer.shadowMap.autoUpdate = false;
       renderer.setScissorTest(true);
       renderer.setViewport(0, vpH - feedH, feedW, feedH);
       renderer.setScissor(0, vpH - feedH, feedW, feedH);
@@ -2810,6 +2942,7 @@ export default function TwinViewport({
           }
         }
       } finally {
+        renderer.shadowMap.autoUpdate = prevShadowAuto;
         renderer.setScissorTest(false);
         renderer.setViewport(0, 0, vpW, vpH);
         windVectorSystem.setOnboardCameraMode(false);
@@ -2817,9 +2950,33 @@ export default function TwinViewport({
     }
 
     let emaFrameMs = 16.7;
-    let currentAdaptiveDpr = isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2);
-    const maxNativeDpr = isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2);
+    let maxNativeDpr = isSoftwareGl
+      ? 1
+      : Math.min(window.devicePixelRatio, activeResolvedQuality.pixelRatioCap);
+    let currentAdaptiveDpr = maxNativeDpr;
     let lastQualityTuneMs = 0;
+
+    applyQualityRef.current = (nextPreset: GraphicsQualityPreset) => {
+      if (disposed || isContextLost || isRendererContextLost(renderer)) return;
+      activeResolvedQuality = resolveGraphicsQuality(nextPreset, isSoftwareGl);
+      resolvedQualityRef.current = activeResolvedQuality;
+
+      renderer.shadowMap.enabled = activeResolvedQuality.shadowsEnabled;
+      maxNativeDpr = isSoftwareGl
+        ? 1
+        : Math.min(window.devicePixelRatio, activeResolvedQuality.pixelRatioCap);
+      currentAdaptiveDpr = maxNativeDpr;
+      renderer.setPixelRatio(currentAdaptiveDpr);
+
+      const curW = container.clientWidth || window.innerWidth;
+      const curH = container.clientHeight || window.innerHeight;
+      pbrSuite.setAnisotropy(Math.min(maxAnisotropy, activeResolvedQuality.maxAnisotropyCap));
+      csmController.configure(activeResolvedQuality);
+      csmController.updateSun(_weatherSunDir, lastSunColorHex, sunLight.intensity);
+      postProcessController.configure(activeResolvedQuality);
+      postProcessController.resize(curW, curH, renderer.getPixelRatio());
+      waterSystem.resize(curW, curH);
+    };
 
     function tick() {
       frameId = 0;
@@ -2850,11 +3007,15 @@ export default function TwinViewport({
           if (nextDpr !== currentAdaptiveDpr) {
             currentAdaptiveDpr = nextDpr;
             renderer.setPixelRatio(currentAdaptiveDpr);
+            const rw = container?.clientWidth || window.innerWidth;
+            const rh = container?.clientHeight || window.innerHeight;
+            postProcessController.resize(rw, rh, currentAdaptiveDpr);
             lastQualityTuneMs = nowMs;
           }
         }
         // Throttle shadow map rebuilds gently when frame times stay heavy
-        renderer.shadowMap.autoUpdate = emaFrameMs < 28 || swTickCounter % 2 === 0;
+        renderer.shadowMap.autoUpdate =
+          activeResolvedQuality.shadowsEnabled && (emaFrameMs < 28 || swTickCounter % 2 === 0);
       }
 
       syncSceneFromSimulation(dt, elapsed);
@@ -2865,7 +3026,10 @@ export default function TwinViewport({
         renderOnboardFeeds();
         if (disposed || isContextLost || isRendererContextLost(renderer)) return;
       }
-      const nearSarValley = !isSoftwareGl && camera.position.lengthSq() < 340 * 340;
+      const nearSarValley =
+        resolvedQualityRef.current.refractionEnabled &&
+        !isSoftwareGl &&
+        camera.position.lengthSq() < 340 * 340;
       if (nearSarValley) {
         natureSystem.setRefractionPass(true);
         polyhavenNature.setRefractionPass(true);
@@ -2874,7 +3038,8 @@ export default function TwinViewport({
         polyhavenNature.setRefractionPass(false);
         if (disposed || isContextLost || isRendererContextLost(renderer)) return;
       }
-      renderer.render(scene, camera);
+      csmController.update();
+      postProcessController.render(Boolean(perfHandleRef.current?.isActive()));
       if (disposed || isContextLost || isRendererContextLost(renderer)) return;
 
       if (perfHandleRef.current?.isActive()) {
@@ -2951,6 +3116,13 @@ export default function TwinViewport({
       waterGeo.dispose();
       oceanSystem.dispose();
       windVectorSystem.dispose();
+      applyQualityRef.current = null;
+      postProcessController.dispose();
+      postProcessControllerRef.current = null;
+      csmController.dispose();
+      csmControllerRef.current = null;
+      pbrSuite.dispose();
+      pbrSuiteRef.current = null;
       clearCustomUsvSlot();
       clearCustomDroneSlot();
       syncCustomUsvModelRef.current = null;
@@ -3005,6 +3177,7 @@ export default function TwinViewport({
         data-wind-vectors={showWindVectors ? 'on' : 'off'}
         data-weather={weatherPreset}
         data-tool={interactionTool}
+        data-quality={graphicsQuality}
         data-usv-model={activeCustomUsv ? activeCustomUsv.modelName : 'default'}
         className={`w-full h-full ${interactionTool !== 'view' ? 'cursor-crosshair' : ''}`}
       />

@@ -25,6 +25,7 @@ import {
 import { ScenarioDefinition } from '@/lib/sim/types';
 import { TownBlockTerrace } from '@/lib/sim/hydrology';
 import { RoadblockSpec, TrafficSignalState, VehicleKind, WorldLifeState } from '@/lib/sim/worldLife';
+import type { PbrMaterialSuite } from './pbrMaterials';
 
 export interface RoadSelectionHighlight {
   x: number;
@@ -756,7 +757,8 @@ function buildWetlandStoneBaseGeometry(walkway: WetlandWalkwaySpec): THREE.Buffe
 function buildWetlandStoneGravelWalkway(
   walkway: WetlandWalkwaySpec,
   gravelTex: THREE.Texture,
-  stoneTex: THREE.Texture
+  stoneTex: THREE.Texture,
+  pbrSuite?: PbrMaterialSuite
 ): THREE.Group {
   const grp = new THREE.Group();
   grp.name = 'NorthernWetlandStoneGravelWalkway';
@@ -765,10 +767,18 @@ function buildWetlandStoneGravelWalkway(
   const baseGeo = buildWetlandStoneBaseGeometry(walkway);
   const baseMat = new THREE.MeshStandardMaterial({
     map: stoneTex,
-    color: 0x7a756c,
-    roughness: 0.94,
+    color: 0x9b958a,
+    roughness: 0.92,
     metalness: 0.03,
   });
+  if (pbrSuite) {
+    pbrSuite.bindMaterial('stone', baseMat, {
+      albedo: true,
+      normal: true,
+      roughness: true,
+      normalScale: 0.85,
+    });
+  }
   const baseMesh = new THREE.Mesh(baseGeo, baseMat);
   baseMesh.castShadow = true;
   baseMesh.receiveShadow = true;
@@ -809,10 +819,18 @@ function buildWetlandStoneGravelWalkway(
     const stonePostGeo = new THREE.DodecahedronGeometry(0.24, 0);
     stonePostGeo.scale(1.0, 1.55, 1.0);
     const stonePostMat = new THREE.MeshStandardMaterial({
-      color: 0x858077,
+      color: 0xa29c91,
       roughness: 0.88,
       metalness: 0.04,
     });
+    if (pbrSuite) {
+      pbrSuite.bindMaterial('stone', stonePostMat, {
+        albedo: true,
+        normal: true,
+        roughness: true,
+        normalScale: 0.9,
+      });
+    }
     const postInst = new THREE.InstancedMesh(stonePostGeo, stonePostMat, postSpots.length);
     postInst.castShadow = true;
     postInst.receiveShadow = true;
@@ -835,7 +853,15 @@ function buildWetlandStoneGravelWalkway(
     const padBaseGeo = new THREE.CylinderGeometry(1.0, 1.24, 1.8, 10);
     const padTopGeo = new THREE.CylinderGeometry(0.86, 0.88, 0.18, 10);
     const benchGeo = new THREE.BoxGeometry(1.8, 0.46, 0.55);
-    const benchMat = new THREE.MeshStandardMaterial({ color: 0x7c5838, roughness: 0.84, metalness: 0.04 });
+    const benchMat = new THREE.MeshStandardMaterial({ color: 0x9b7653, roughness: 0.84, metalness: 0.04 });
+    if (pbrSuite) {
+      pbrSuite.bindMaterial('wood', benchMat, {
+        albedo: true,
+        normal: true,
+        roughness: true,
+        normalScale: 0.75,
+      });
+    }
 
     const baseInst = new THREE.InstancedMesh(padBaseGeo, baseMat, walkway.overlooks.length);
     const topInst = new THREE.InstancedMesh(padTopGeo, gravelMat, walkway.overlooks.length);
@@ -877,7 +903,8 @@ function buildWetlandStoneGravelWalkway(
 
 function buildBlockTerracePads(
   terraces: TownBlockTerrace[],
-  concreteTex: THREE.Texture
+  concreteTex: THREE.Texture,
+  pbrSuite?: PbrMaterialSuite
 ): THREE.Group {
   const grp = new THREE.Group();
   grp.name = 'SteppedTownBlockTerracePads';
@@ -886,13 +913,21 @@ function buildBlockTerracePads(
   const padH = 5.0;
   const padMat = new THREE.MeshStandardMaterial({
     map: concreteTex,
-    color: 0xbcb8ae,
+    color: 0xc8c4ba,
     roughness: 0.9,
     metalness: 0.03,
     polygonOffset: true,
     polygonOffsetFactor: 1,
     polygonOffsetUnits: 1,
   });
+  if (pbrSuite) {
+    pbrSuite.bindMaterial('concrete', padMat, {
+      albedo: true,
+      normal: true,
+      roughness: true,
+      normalScale: 0.55,
+    });
+  }
 
   const rectTerraces: TownBlockTerrace[] = [];
   const polyTerraces: TownBlockTerrace[] = [];
@@ -973,14 +1008,25 @@ function buildBlockTerracePads(
   return grp;
 }
 
-function buildRoundaboutPlazas(intersections: IntersectionNodeSpec[]): THREE.Group {
+function buildRoundaboutPlazas(
+  intersections: IntersectionNodeSpec[],
+  pbrSuite?: PbrMaterialSuite
+): THREE.Group {
   const roundabouts = intersections.filter((ix) => ix.isRoundabout);
   const grp = new THREE.Group();
   grp.name = 'UrbanRoundaboutPlazas';
   if (roundabouts.length === 0) return grp;
 
   const asphaltMat = new THREE.MeshStandardMaterial({ color: 0x1e242c, roughness: 0.88, metalness: 0.04 });
-  const graniteMat = new THREE.MeshStandardMaterial({ color: 0x9ca3af, roughness: 0.86, metalness: 0.05 });
+  const graniteMat = new THREE.MeshStandardMaterial({ color: 0xcbd2da, roughness: 0.84, metalness: 0.05 });
+  if (pbrSuite) {
+    pbrSuite.bindMaterial('stone', graniteMat, {
+      albedo: true,
+      normal: true,
+      roughness: true,
+      normalScale: 0.85,
+    });
+  }
   const turfMat = new THREE.MeshStandardMaterial({ color: 0x3b7236, roughness: 0.92, metalness: 0.02 });
   const spireMat = new THREE.MeshStandardMaterial({ color: 0x0e8a9e, roughness: 0.32, metalness: 0.35 });
 
@@ -1399,7 +1445,8 @@ function buildCourtyardWalkways(
 
 function buildUrbanTreesSystem(
   trees: UrbanTreeSpec[],
-  isSoftwareGl: boolean
+  isSoftwareGl: boolean,
+  pbrSuite?: PbrMaterialSuite
 ): THREE.Group {
   const grp = new THREE.Group();
   grp.name = 'UrbanStreetAndCourtyardTrees';
@@ -1408,7 +1455,15 @@ function buildUrbanTreesSystem(
   const streetTrees = trees.filter((t) => t.id.startsWith('utree-st-') || t.id.startsWith('utree-ns-'));
   if (streetTrees.length > 0) {
     const wellGeo = new THREE.CylinderGeometry(1.02, 1.08, 0.12, 10);
-    const wellMat = new THREE.MeshStandardMaterial({ color: 0x3b2f24, roughness: 0.94 });
+    const wellMat = new THREE.MeshStandardMaterial({ color: 0x736353, roughness: 0.92 });
+    if (pbrSuite) {
+      pbrSuite.bindMaterial('wet_soil', wellMat, {
+        albedo: true,
+        normal: true,
+        roughness: true,
+        normalScale: 0.9,
+      });
+    }
     const wellInst = new THREE.InstancedMesh(wellGeo, wellMat, streetTrees.length);
     streetTrees.forEach((t, i) => {
       _euler.set(0, 0, 0);
@@ -1490,8 +1545,9 @@ function buildUrbanTreesSystem(
 function buildBusStopsAndFurniture(
   busStops: BusStopSpec[],
   furniture: StreetFurnitureSpec[],
-  shelters: EvacuationShelterSpec[]
-) {
+  shelters: EvacuationShelterSpec[],
+  pbrSuite?: PbrMaterialSuite
+): { group: THREE.Group; shelterRingMat: THREE.MeshBasicMaterial | null } {
   const grp = new THREE.Group();
   grp.name = 'StreetAmenities';
 
@@ -1544,7 +1600,15 @@ function buildBusStopsAndFurniture(
   const benches = furniture.filter((f) => f.kind === 'bench');
   if (benches.length > 0) {
     const benchGeo = new THREE.BoxGeometry(2.4, 0.65, 0.85);
-    const benchMat = new THREE.MeshStandardMaterial({ color: 0x7c4a2b, roughness: 0.78 });
+    const benchMat = new THREE.MeshStandardMaterial({ color: 0xb68b67, roughness: 0.78 });
+    if (pbrSuite) {
+      pbrSuite.bindMaterial('wood', benchMat, {
+        albedo: true,
+        normal: true,
+        roughness: true,
+        normalScale: 0.85,
+      });
+    }
     const inst = new THREE.InstancedMesh(benchGeo, benchMat, benches.length);
     benches.forEach((f, i) => {
       _euler.set(0, f.yawRad, 0);
@@ -1562,7 +1626,15 @@ function buildBusStopsAndFurniture(
   const planters = furniture.filter((f) => f.kind === 'planter');
   if (planters.length > 0) {
     const boxGeo = new THREE.BoxGeometry(1.9, 0.75, 1.9);
-    const boxMat = new THREE.MeshStandardMaterial({ color: 0x9ca3af, roughness: 0.86 });
+    const boxMat = new THREE.MeshStandardMaterial({ color: 0xb3bac2, roughness: 0.86 });
+    if (pbrSuite) {
+      pbrSuite.bindMaterial('concrete', boxMat, {
+        albedo: false,
+        normal: true,
+        roughness: true,
+        normalScale: 0.65,
+      });
+    }
     const shrubGeo = new THREE.IcosahedronGeometry(0.95, 1);
     const shrubMat = new THREE.MeshStandardMaterial({ color: 0x2f6f3e, roughness: 0.82 });
     const boxInst = new THREE.InstancedMesh(boxGeo, boxMat, planters.length);
@@ -1639,37 +1711,57 @@ function buildBusStopsAndFurniture(
     grp.add(inst);
   }
 
-  const shelterRings: THREE.Mesh[] = [];
+  let shelterRingMat: THREE.MeshBasicMaterial | null = null;
   if (shelters.length > 0) {
-    const ringMat = new THREE.MeshBasicMaterial({
+    shelterRingMat = new THREE.MeshBasicMaterial({
       color: 0x10b981,
       transparent: true,
       opacity: 0.45,
       side: THREE.DoubleSide,
+      depthWrite: false,
     });
     const padMat = new THREE.MeshStandardMaterial({
       color: 0x065f46,
       roughness: 0.72,
       metalness: 0.15,
     });
-    for (const sh of shelters) {
-      const pad = new THREE.Mesh(
-        new THREE.CylinderGeometry(Math.min(18, sh.radiusM * 0.6), Math.min(19, sh.radiusM * 0.65), 5.0, 24),
-        padMat
-      );
-      pad.position.set(sh.x, sh.y - 2.5, sh.z);
-      const ring = new THREE.Mesh(
-        new THREE.RingGeometry(sh.radiusM * 0.72, sh.radiusM * 0.85, 32),
-        ringMat
-      );
-      ring.rotation.x = -Math.PI * 0.5;
-      ring.position.set(sh.x, sh.y + 0.08, sh.z);
-      shelterRings.push(ring);
-      grp.add(pad, ring);
+    if (pbrSuite) {
+      pbrSuite.bindMaterial('concrete', padMat, {
+        albedo: false,
+        normal: true,
+        roughness: true,
+        normalScale: 0.6,
+      });
     }
+    const padGeo = new THREE.CylinderGeometry(1.0, 1.07, 5.0, 24);
+    const ringGeo = new THREE.RingGeometry(0.72, 0.85, 32);
+    ringGeo.rotateX(-Math.PI * 0.5);
+
+    const padInst = new THREE.InstancedMesh(padGeo, padMat, shelters.length);
+    const ringInst = new THREE.InstancedMesh(ringGeo, shelterRingMat, shelters.length);
+    padInst.receiveShadow = true;
+
+    shelters.forEach((sh, i) => {
+      const padR = Math.min(18, sh.radiusM * 0.6);
+      _quat.identity();
+      _pos.set(sh.x, sh.y - 2.5, sh.z);
+      _scale.set(padR, 1, padR);
+      _mat4.compose(_pos, _quat, _scale);
+      padInst.setMatrixAt(i, _mat4);
+
+      _pos.set(sh.x, sh.y + 0.08, sh.z);
+      _scale.set(sh.radiusM, 1, sh.radiusM);
+      _mat4.compose(_pos, _quat, _scale);
+      ringInst.setMatrixAt(i, _mat4);
+    });
+    padInst.instanceMatrix.needsUpdate = true;
+    padInst.computeBoundingSphere();
+    ringInst.instanceMatrix.needsUpdate = true;
+    ringInst.computeBoundingSphere();
+    grp.add(padInst, ringInst);
   }
 
-  return { group: grp, shelterRings };
+  return { group: grp, shelterRingMat };
 }
 
 function sampleBridgeRoadYAtZ(pts: RoadPolylineSpec['points'], z: number): number {
@@ -2041,7 +2133,8 @@ function populateTownBuildings(
   buildings: BuildingLotSpec[],
   facadeMap: Record<BuildingMaterialGroup, THREE.Texture>,
   emissiveMap: Record<BuildingMaterialGroup, THREE.Texture>,
-  isSoftwareGl: boolean
+  isSoftwareGl: boolean,
+  pbrSuite?: PbrMaterialSuite
 ): { group: THREE.Group; facadeMaterials: THREE.MeshStandardMaterial[] } {
   const grp = new THREE.Group();
   grp.name = 'FoothillTownBuildings';
@@ -2052,10 +2145,18 @@ function populateTownBuildings(
   // Shared grounded concrete plinth skirt for all 320+ buildings
   const plinthGeo = new THREE.BoxGeometry(1, 1, 1);
   const plinthMat = new THREE.MeshStandardMaterial({
-    color: 0x5d646e,
-    roughness: 0.92,
+    color: 0x6b727d,
+    roughness: 0.9,
     metalness: 0.04,
   });
+  if (pbrSuite) {
+    pbrSuite.bindMaterial('concrete', plinthMat, {
+      albedo: false,
+      normal: true,
+      roughness: true,
+      normalScale: 0.7,
+    });
+  }
   const plinthInst = new THREE.InstancedMesh(plinthGeo, plinthMat, count);
   plinthInst.receiveShadow = true;
 
@@ -2243,6 +2344,14 @@ function populateTownBuildings(
     const hipGeo = new THREE.ConeGeometry(0.72, 1, 4);
     hipGeo.rotateY(Math.PI * 0.25);
     const hipMat = new THREE.MeshStandardMaterial({ roughness: 0.72, metalness: 0.08 });
+    if (pbrSuite) {
+      pbrSuite.bindMaterial('roof_tile', hipMat, {
+        albedo: true,
+        normal: true,
+        roughness: true,
+        normalScale: 0.95,
+      });
+    }
     const hipInst = new THREE.InstancedMesh(hipGeo, hipMat, villas.length);
 
     villas.forEach((b, i) => {
@@ -2311,7 +2420,15 @@ function populateTownBuildings(
   const courtyards = buildings.filter((b) => b.archetype === 'courtyard_house');
   if (courtyards.length > 0) {
     const wellGeo = new THREE.BoxGeometry(1, 0.25, 1);
-    const wellMat = new THREE.MeshStandardMaterial({ color: 0x2f4830, roughness: 0.92 });
+    const wellMat = new THREE.MeshStandardMaterial({ color: 0x3b583d, roughness: 0.92 });
+    if (pbrSuite) {
+      pbrSuite.bindMaterial('wet_soil', wellMat, {
+        albedo: false,
+        normal: true,
+        roughness: true,
+        normalScale: 0.7,
+      });
+    }
     const wellInst = new THREE.InstancedMesh(wellGeo, wellMat, courtyards.length);
     courtyards.forEach((b, i) => {
       _euler.set(0, b.yawRad, 0);
@@ -2330,7 +2447,15 @@ function populateTownBuildings(
   const apartments = buildings.filter((b) => b.archetype === 'balcony_apartment');
   if (apartments.length > 0) {
     const balGeo = new THREE.BoxGeometry(1, 0.24, 1);
-    const balMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.62 });
+    const balMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.65 });
+    if (pbrSuite) {
+      pbrSuite.bindMaterial('concrete', balMat, {
+        albedo: false,
+        normal: true,
+        roughness: true,
+        normalScale: 0.5,
+      });
+    }
     const railGeo = new THREE.BoxGeometry(1, 0.85, 0.12);
     const railMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.42, metalness: 0.7 });
     const maxSlots = apartments.length * 6;
@@ -2497,12 +2622,22 @@ function populateTownBuildings(
 
 function buildTownParks(
   parks: ParkPlazaSpec[],
-  sidewalkTex: THREE.Texture
+  sidewalkTex: THREE.Texture,
+  pbrSuite?: PbrMaterialSuite
 ): THREE.Group {
   const grp = new THREE.Group();
   grp.name = 'TownParks';
+  if (parks.length === 0) return grp;
 
   const stoneMat = new THREE.MeshStandardMaterial({ map: sidewalkTex, roughness: 0.88, metalness: 0.04 });
+  if (pbrSuite) {
+    pbrSuite.bindMaterial('stone', stoneMat, {
+      albedo: true,
+      normal: true,
+      roughness: true,
+      normalScale: 0.75,
+    });
+  }
   const grassMat = new THREE.MeshStandardMaterial({ color: 0x3b6e3f, roughness: 0.9 });
   const waterMat = new THREE.MeshStandardMaterial({
     color: 0x38bdf8,
@@ -2513,52 +2648,76 @@ function buildTownParks(
   });
   const trunkMat = new THREE.MeshStandardMaterial({ color: 0x5c4033, roughness: 0.9 });
   const leafMat = new THREE.MeshStandardMaterial({ color: 0x3d7a47, roughness: 0.82 });
-  const benchMat = new THREE.MeshStandardMaterial({ color: 0x8c5a32, roughness: 0.78 });
+  const benchMat = new THREE.MeshStandardMaterial({ color: 0xb07c50, roughness: 0.78 });
+  if (pbrSuite) {
+    pbrSuite.bindMaterial('wood', benchMat, {
+      albedo: true,
+      normal: true,
+      roughness: true,
+      normalScale: 0.8,
+    });
+  }
 
-  for (const park of parks) {
-    const pGrp = new THREE.Group();
-    pGrp.position.set(park.x, park.y, park.z);
+  const pCount = parks.length;
+  const lawnInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(1, 1.06, 5.0, 24), grassMat, pCount);
+  const plazaInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(24, 25, 0.45, 8), stoneMat, pCount);
+  const basinInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(6.8, 7.2, 1.1, 20), stoneMat, pCount);
+  const fountainWaterInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(6.0, 6.0, 0.2, 20), waterMat, pCount);
+  const benchInst = new THREE.InstancedMesh(new THREE.BoxGeometry(3.2, 0.8, 1.1), benchMat, pCount * 8);
+  const trunkInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.45, 0.65, 4.8, 7), trunkMat, pCount * 8);
+  const canopyInst = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(3.6, 1), leafMat, pCount * 8);
+  lawnInst.receiveShadow = true;
+  plazaInst.receiveShadow = true;
+  basinInst.receiveShadow = true;
 
-    const lawn = new THREE.Mesh(
-      new THREE.CylinderGeometry(park.radiusM, park.radiusM + 3, 5.0, 24),
-      grassMat
-    );
-    // Top flush at park.y, bottom skirt anchored 5m deep
-    lawn.position.y = -2.5;
-    pGrp.add(lawn);
+  parks.forEach((park, pIdx) => {
+    _quat.identity();
+    _pos.set(park.x, park.y - 2.5, park.z);
+    _scale.set(park.radiusM, 1, park.radiusM);
+    _mat4.compose(_pos, _quat, _scale);
+    lawnInst.setMatrixAt(pIdx, _mat4);
 
-    const plaza = new THREE.Mesh(new THREE.CylinderGeometry(24, 25, 0.45, 8), stoneMat);
-    plaza.position.y = 0.22;
-    pGrp.add(plaza);
+    _scale.set(1, 1, 1);
+    _pos.set(park.x, park.y + 0.22, park.z);
+    _mat4.compose(_pos, _quat, _scale);
+    plazaInst.setMatrixAt(pIdx, _mat4);
 
-    const basin = new THREE.Mesh(new THREE.CylinderGeometry(6.8, 7.2, 1.1, 20), stoneMat);
-    basin.position.y = 0.8;
-    pGrp.add(basin);
+    _pos.set(park.x, park.y + 0.8, park.z);
+    _mat4.compose(_pos, _quat, _scale);
+    basinInst.setMatrixAt(pIdx, _mat4);
 
-    const fountainWater = new THREE.Mesh(new THREE.CylinderGeometry(6.0, 6.0, 0.2, 20), waterMat);
-    fountainWater.position.y = 1.3;
-    pGrp.add(fountainWater);
+    _pos.set(park.x, park.y + 1.3, park.z);
+    _mat4.compose(_pos, _quat, _scale);
+    fountainWaterInst.setMatrixAt(pIdx, _mat4);
 
     for (let i = 0; i < 8; i++) {
+      const slot = pIdx * 8 + i;
       const ang = (i / 8) * Math.PI * 2;
-      const bx = Math.cos(ang) * 18.5;
-      const bz = Math.sin(ang) * 18.5;
-      const bench = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.8, 1.1), benchMat);
-      bench.position.set(bx, 0.75, bz);
-      bench.rotation.y = -ang + Math.PI * 0.5;
-      pGrp.add(bench);
+      const bx = park.x + Math.cos(ang) * 18.5;
+      const bz = park.z + Math.sin(ang) * 18.5;
+      _euler.set(0, -ang + Math.PI * 0.5, 0);
+      _partQuat.setFromEuler(_euler);
+      _pos.set(bx, park.y + 0.75, bz);
+      _mat4.compose(_pos, _partQuat, _scale);
+      benchInst.setMatrixAt(slot, _mat4);
 
-      const tx = Math.cos(ang + 0.35) * 30;
-      const tz = Math.sin(ang + 0.35) * 30;
-      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.65, 4.8, 7), trunkMat);
-      trunk.position.set(tx, 2.5, tz);
-      const canopy = new THREE.Mesh(new THREE.IcosahedronGeometry(3.6, 1), leafMat);
-      canopy.position.set(tx, 6.2, tz);
-      pGrp.add(trunk, canopy);
+      const tx = park.x + Math.cos(ang + 0.35) * 30;
+      const tz = park.z + Math.sin(ang + 0.35) * 30;
+      _pos.set(tx, park.y + 2.5, tz);
+      _mat4.compose(_pos, _quat, _scale);
+      trunkInst.setMatrixAt(slot, _mat4);
+
+      _pos.set(tx, park.y + 6.2, tz);
+      _mat4.compose(_pos, _quat, _scale);
+      canopyInst.setMatrixAt(slot, _mat4);
     }
+  });
 
-    grp.add(pGrp);
-  }
+  [lawnInst, plazaInst, basinInst, fountainWaterInst, benchInst, trunkInst, canopyInst].forEach((inst) => {
+    inst.instanceMatrix.needsUpdate = true;
+    inst.computeBoundingSphere();
+    grp.add(inst);
+  });
 
   return grp;
 }
@@ -2567,19 +2726,25 @@ function buildCoastalResortStructures(
   facilities: CoastalFacilitySpec[],
   woodDeckTex: THREE.Texture,
   bambooCanopyTex: THREE.Texture,
-  isSoftwareGl: boolean
+  isSoftwareGl: boolean,
+  pbrSuite?: PbrMaterialSuite
 ): { group: THREE.Group; mooredBoats: THREE.Group[]; hotelWindowMat: THREE.MeshStandardMaterial } {
   const grp = new THREE.Group();
   grp.name = 'CoastalTouristResort';
   const mooredBoats: THREE.Group[] = [];
 
   const woodMat = new THREE.MeshStandardMaterial({ map: woodDeckTex, roughness: 0.78, metalness: 0.04 });
-  const timberPostMat = new THREE.MeshStandardMaterial({ color: 0x5d3d24, roughness: 0.88 });
+  const timberPostMat = new THREE.MeshStandardMaterial({ color: 0x6f4a2e, roughness: 0.88 });
   const bambooMat = new THREE.MeshStandardMaterial({ map: bambooCanopyTex, roughness: 0.72, side: THREE.DoubleSide });
   const whiteStuccoMat = new THREE.MeshStandardMaterial({ color: 0xf4efe6, roughness: 0.65 });
   const glassMat = new THREE.MeshStandardMaterial({ color: 0x1e3a4c, roughness: 0.16, metalness: 0.45 });
   const lifeguardMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.55 });
-  const redAccentMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.5 });
+  const redAccentMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.52 });
+  if (pbrSuite) {
+    pbrSuite.bindMaterial('wood', woodMat, { albedo: true, normal: true, roughness: true, normalScale: 0.85 });
+    pbrSuite.bindMaterial('wood', timberPostMat, { albedo: false, normal: true, roughness: true, normalScale: 0.8 });
+    pbrSuite.bindMaterial('roof_tile', redAccentMat, { albedo: true, normal: true, roughness: true, normalScale: 0.85 });
+  }
 
   const decks = facilities.filter((f) => f.kind === 'boardwalk_deck' || f.kind === 'island_deck');
   if (decks.length > 0) {
@@ -2666,92 +2831,145 @@ function buildCoastalResortStructures(
   }
 
   const venues = facilities.filter((f) => f.kind === 'beach_cafe' || f.kind === 'beach_shop');
-  for (const v of venues) {
-    const vGrp = new THREE.Group();
-    vGrp.position.set(v.x, v.y, v.z);
-    vGrp.rotation.y = v.yawRad;
+  if (venues.length > 0) {
+    const unitBox = new THREE.BoxGeometry(1, 1, 1);
+    const vPlinthInst = new THREE.InstancedMesh(unitBox, timberPostMat, venues.length);
+    const vDeckInst = new THREE.InstancedMesh(unitBox, woodMat, venues.length);
 
-    const plinth = new THREE.Mesh(
-      new THREE.BoxGeometry(v.widthM + 1.5, 5.5, v.depthM + 1.5),
-      timberPostMat
-    );
-    plinth.position.y = -2.75;
-    vGrp.add(plinth);
+    const cafes = venues.filter((v) => v.kind === 'beach_cafe');
+    const shops = venues.filter((v) => v.kind === 'beach_shop');
 
-    const deck = new THREE.Mesh(
-      new THREE.BoxGeometry(v.widthM + 1.2, 0.45, v.depthM + 1.2),
-      woodMat
-    );
-    deck.position.y = 0.22;
-    vGrp.add(deck);
+    venues.forEach((v, i) => {
+      _euler.set(0, v.yawRad, 0);
+      _quat.setFromEuler(_euler);
 
-    if (v.kind === 'beach_cafe') {
-      const barCore = new THREE.Mesh(
-        new THREE.BoxGeometry(v.widthM * 0.48, 3.2, v.depthM * 0.48),
-        whiteStuccoMat
-      );
-      barCore.position.set(-v.widthM * 0.16, 2.2, 0);
-      vGrp.add(barCore);
+      _pos.set(v.x, v.y - 2.75, v.z);
+      _scale.set(v.widthM + 1.5, 5.5, v.depthM + 1.5);
+      _mat4.compose(_pos, _quat, _scale);
+      vPlinthInst.setMatrixAt(i, _mat4);
 
-      const frontGlass = new THREE.Mesh(
-        new THREE.BoxGeometry(v.widthM * 0.5, 2.2, v.depthM * 0.5),
-        glassMat
-      );
-      frontGlass.position.set(-v.widthM * 0.16, 2.1, 0);
-      vGrp.add(frontGlass);
+      _pos.set(v.x, v.y + 0.22, v.z);
+      _scale.set(v.widthM + 1.2, 0.45, v.depthM + 1.2);
+      _mat4.compose(_pos, _quat, _scale);
+      vDeckInst.setMatrixAt(i, _mat4);
+    });
+    [vPlinthInst, vDeckInst].forEach((inst) => {
+      inst.instanceMatrix.needsUpdate = true;
+      inst.computeBoundingSphere();
+      grp.add(inst);
+    });
 
-      const canopy = new THREE.Mesh(
-        new THREE.ConeGeometry(Math.max(v.widthM, v.depthM) * 0.72, 2.3, 4),
-        bambooMat
-      );
-      canopy.rotation.y = Math.PI * 0.25;
-      canopy.position.y = 5.4;
-      canopy.castShadow = !isSoftwareGl;
-      vGrp.add(canopy);
-    } else {
-      const body = new THREE.Mesh(
-        new THREE.BoxGeometry(v.widthM * 0.85, 3.6, v.depthM * 0.8),
-        whiteStuccoMat
-      );
-      body.position.y = 2.4;
-      const windowBand = new THREE.Mesh(
-        new THREE.BoxGeometry(v.widthM * 0.87, 1.8, v.depthM * 0.82),
-        glassMat
-      );
-      windowBand.position.y = 2.2;
-      const awning = new THREE.Mesh(
-        new THREE.BoxGeometry(v.widthM * 1.05, 0.45, v.depthM * 1.05),
-        new THREE.MeshStandardMaterial({ color: v.colorHex, roughness: 0.55 })
-      );
-      awning.position.y = 4.35;
-      vGrp.add(body, windowBand, awning);
+    if (cafes.length > 0) {
+      const cafeCanopyGeo = new THREE.ConeGeometry(1, 1, 4);
+      cafeCanopyGeo.rotateY(Math.PI * 0.25);
+      const cafeCoreInst = new THREE.InstancedMesh(unitBox, whiteStuccoMat, cafes.length);
+      const cafeGlassInst = new THREE.InstancedMesh(unitBox, glassMat, cafes.length);
+      const cafeCanopyInst = new THREE.InstancedMesh(cafeCanopyGeo, bambooMat, cafes.length);
+      cafeCanopyInst.castShadow = !isSoftwareGl;
+
+      cafes.forEach((v, i) => {
+        _euler.set(0, v.yawRad, 0);
+        _quat.setFromEuler(_euler);
+        _partOffset.set(-v.widthM * 0.16, 2.2, 0).applyQuaternion(_quat);
+        _pos.set(v.x + _partOffset.x, v.y + _partOffset.y, v.z + _partOffset.z);
+        _scale.set(v.widthM * 0.48, 3.2, v.depthM * 0.48);
+        _mat4.compose(_pos, _quat, _scale);
+        cafeCoreInst.setMatrixAt(i, _mat4);
+
+        _partOffset.set(-v.widthM * 0.16, 2.1, 0).applyQuaternion(_quat);
+        _pos.set(v.x + _partOffset.x, v.y + _partOffset.y, v.z + _partOffset.z);
+        _scale.set(v.widthM * 0.5, 2.2, v.depthM * 0.5);
+        _mat4.compose(_pos, _quat, _scale);
+        cafeGlassInst.setMatrixAt(i, _mat4);
+
+        const canopyR = Math.max(v.widthM, v.depthM) * 0.72;
+        _pos.set(v.x, v.y + 5.4, v.z);
+        _scale.set(canopyR, 2.3, canopyR);
+        _mat4.compose(_pos, _quat, _scale);
+        cafeCanopyInst.setMatrixAt(i, _mat4);
+      });
+      [cafeCoreInst, cafeGlassInst, cafeCanopyInst].forEach((inst) => {
+        inst.instanceMatrix.needsUpdate = true;
+        inst.computeBoundingSphere();
+        grp.add(inst);
+      });
     }
-    grp.add(vGrp);
+
+    if (shops.length > 0) {
+      const awningMat = new THREE.MeshStandardMaterial({ roughness: 0.55 });
+      const shopBodyInst = new THREE.InstancedMesh(unitBox, whiteStuccoMat, shops.length);
+      const shopWinInst = new THREE.InstancedMesh(unitBox, glassMat, shops.length);
+      const shopAwningInst = new THREE.InstancedMesh(unitBox, awningMat, shops.length);
+
+      shops.forEach((v, i) => {
+        _euler.set(0, v.yawRad, 0);
+        _quat.setFromEuler(_euler);
+
+        _pos.set(v.x, v.y + 2.4, v.z);
+        _scale.set(v.widthM * 0.85, 3.6, v.depthM * 0.8);
+        _mat4.compose(_pos, _quat, _scale);
+        shopBodyInst.setMatrixAt(i, _mat4);
+
+        _pos.set(v.x, v.y + 2.2, v.z);
+        _scale.set(v.widthM * 0.87, 1.8, v.depthM * 0.82);
+        _mat4.compose(_pos, _quat, _scale);
+        shopWinInst.setMatrixAt(i, _mat4);
+
+        _pos.set(v.x, v.y + 4.35, v.z);
+        _scale.set(v.widthM * 1.05, 0.45, v.depthM * 1.05);
+        _mat4.compose(_pos, _quat, _scale);
+        shopAwningInst.setMatrixAt(i, _mat4);
+        shopAwningInst.setColorAt(i, _color.set(v.colorHex));
+      });
+      [shopBodyInst, shopWinInst, shopAwningInst].forEach((inst) => {
+        inst.instanceMatrix.needsUpdate = true;
+        if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+        inst.computeBoundingSphere();
+        grp.add(inst);
+      });
+    }
   }
 
   const towers = facilities.filter((f) => f.kind === 'lifeguard_tower');
-  for (const t of towers) {
-    const tGrp = new THREE.Group();
-    tGrp.position.set(t.x, t.y, t.z);
-    tGrp.rotation.y = t.yawRad;
+  if (towers.length > 0) {
+    const tLegInst = new THREE.InstancedMesh(new THREE.BoxGeometry(0.28, 5.2, 0.28), timberPostMat, towers.length * 4);
+    const tPlatInst = new THREE.InstancedMesh(new THREE.BoxGeometry(4.2, 0.4, 4.2), woodMat, towers.length);
+    const tCabinInst = new THREE.InstancedMesh(new THREE.BoxGeometry(3.1, 2.5, 3.1), lifeguardMat, towers.length);
+    const tRoofGeo = new THREE.ConeGeometry(2.8, 1.25, 4);
+    tRoofGeo.rotateY(Math.PI * 0.25);
+    const tRoofInst = new THREE.InstancedMesh(tRoofGeo, redAccentMat, towers.length);
 
-    const legGeo = new THREE.BoxGeometry(0.28, 5.2, 0.28);
-    for (const sx of [-1.6, 1.6]) {
-      for (const sz of [-1.6, 1.6]) {
-        const leg = new THREE.Mesh(legGeo, timberPostMat);
-        leg.position.set(sx, 1.2, sz);
-        tGrp.add(leg);
+    towers.forEach((t, i) => {
+      _euler.set(0, t.yawRad, 0);
+      _quat.setFromEuler(_euler);
+      _scale.set(1, 1, 1);
+
+      let legSub = 0;
+      for (const sx of [-1.6, 1.6]) {
+        for (const sz of [-1.6, 1.6]) {
+          _partOffset.set(sx, 1.2, sz).applyQuaternion(_quat);
+          _pos.set(t.x + _partOffset.x, t.y + _partOffset.y, t.z + _partOffset.z);
+          _mat4.compose(_pos, _quat, _scale);
+          tLegInst.setMatrixAt(i * 4 + legSub++, _mat4);
+        }
       }
-    }
-    const platform = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.4, 4.2), woodMat);
-    platform.position.y = 3.7;
-    const cabin = new THREE.Mesh(new THREE.BoxGeometry(3.1, 2.5, 3.1), lifeguardMat);
-    cabin.position.y = 5.1;
-    const roof = new THREE.Mesh(new THREE.ConeGeometry(2.8, 1.25, 4), redAccentMat);
-    roof.rotation.y = Math.PI * 0.25;
-    roof.position.y = 6.9;
-    tGrp.add(platform, cabin, roof);
-    grp.add(tGrp);
+      _pos.set(t.x, t.y + 3.7, t.z);
+      _mat4.compose(_pos, _quat, _scale);
+      tPlatInst.setMatrixAt(i, _mat4);
+
+      _pos.set(t.x, t.y + 5.1, t.z);
+      _mat4.compose(_pos, _quat, _scale);
+      tCabinInst.setMatrixAt(i, _mat4);
+
+      _pos.set(t.x, t.y + 6.9, t.z);
+      _mat4.compose(_pos, _quat, _scale);
+      tRoofInst.setMatrixAt(i, _mat4);
+    });
+    [tLegInst, tPlatInst, tCabinInst, tRoofInst].forEach((inst) => {
+      inst.instanceMatrix.needsUpdate = true;
+      inst.computeBoundingSphere();
+      grp.add(inst);
+    });
   }
 
   // Landscaped Stone Coastal Promenade esplanade behind timber boardwalk
@@ -2763,6 +2981,14 @@ function buildCoastalResortStructures(
       roughness: 0.86,
       metalness: 0.03,
     });
+    if (pbrSuite) {
+      pbrSuite.bindMaterial('stone', promMat, {
+        albedo: true,
+        normal: true,
+        roughness: true,
+        normalScale: 0.75,
+      });
+    }
     const promInst = new THREE.InstancedMesh(promGeo, promMat, promenades.length);
     promInst.receiveShadow = true;
 
@@ -2807,6 +3033,15 @@ function buildCoastalResortStructures(
     roughness: 0.12,
     metalness: 0.15,
   });
+  const hotelPlinthMat = new THREE.MeshStandardMaterial({ color: 0xaab0b8, roughness: 0.88 });
+  if (pbrSuite) {
+    pbrSuite.bindMaterial('stone', hotelPlinthMat, {
+      albedo: false,
+      normal: true,
+      roughness: true,
+      normalScale: 0.65,
+    });
+  }
   for (const h of hotels) {
     const hGrp = new THREE.Group();
     hGrp.position.set(h.x, h.y, h.z);
@@ -2814,7 +3049,7 @@ function buildCoastalResortStructures(
 
     const plinth = new THREE.Mesh(
       new THREE.BoxGeometry(h.widthM + 3.0, 6.5, h.depthM + 3.0),
-      new THREE.MeshStandardMaterial({ color: 0x9ca3af, roughness: 0.88 })
+      hotelPlinthMat
     );
     plinth.position.y = -3.2;
     hGrp.add(plinth);
@@ -2829,21 +3064,33 @@ function buildCoastalResortStructures(
     mainTower.receiveShadow = true;
     hGrp.add(mainTower);
 
-    // 5 wrap-around glazed terrace balcony bands
+    // 5 wrap-around glazed terrace balcony bands (instanced per hotel)
+    const bandInst = new THREE.InstancedMesh(
+      new THREE.BoxGeometry(h.widthM * 0.86, 1.8, h.depthM * 0.88),
+      hotelWindowMat,
+      5
+    );
+    const slabInst = new THREE.InstancedMesh(
+      new THREE.BoxGeometry(h.widthM * 0.92, 0.35, h.depthM * 0.94),
+      whiteStuccoMat,
+      5
+    );
+    _quat.identity();
+    _scale.set(1, 1, 1);
     for (let fl = 1; fl <= 5; fl++) {
       const fy = fl * (h.heightM / 6);
-      const band = new THREE.Mesh(
-        new THREE.BoxGeometry(h.widthM * 0.86, 1.8, h.depthM * 0.88),
-        hotelWindowMat
-      );
-      band.position.y = fy;
-      const slab = new THREE.Mesh(
-        new THREE.BoxGeometry(h.widthM * 0.92, 0.35, h.depthM * 0.94),
-        whiteStuccoMat
-      );
-      slab.position.y = fy - 1.05;
-      hGrp.add(band, slab);
+      _pos.set(0, fy, 0);
+      _mat4.compose(_pos, _quat, _scale);
+      bandInst.setMatrixAt(fl - 1, _mat4);
+      _pos.set(0, fy - 1.05, 0);
+      _mat4.compose(_pos, _quat, _scale);
+      slabInst.setMatrixAt(fl - 1, _mat4);
     }
+    bandInst.instanceMatrix.needsUpdate = true;
+    slabInst.instanceMatrix.needsUpdate = true;
+    bandInst.computeBoundingSphere();
+    slabInst.computeBoundingSphere();
+    hGrp.add(bandInst, slabInst);
 
     const crown = new THREE.Mesh(
       new THREE.BoxGeometry(h.widthM * 0.55, 2.8, h.depthM * 0.55),
@@ -2860,60 +3107,109 @@ function buildCoastalResortStructures(
     grp.add(hGrp);
   }
 
-  // Beach Volleyball Courts (timber curbed sand court, crisp lines, posts & tensioned net)
+  // Beach Volleyball Courts (instanced across all courts)
   const volleyballCourts = facilities.filter((f) => f.kind === 'beach_volleyball');
-  const netMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.55, side: THREE.DoubleSide });
-  const courtSandMat = new THREE.MeshStandardMaterial({ color: 0xf1d6a1, roughness: 0.95 });
-  for (const vc of volleyballCourts) {
-    const vGrp = new THREE.Group();
-    vGrp.position.set(vc.x, vc.y, vc.z);
-    vGrp.rotation.y = vc.yawRad;
+  if (volleyballCourts.length > 0) {
+    const netMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.55, side: THREE.DoubleSide });
+    const courtSandMat = new THREE.MeshStandardMaterial({ color: 0xf1d6a1, roughness: 0.95 });
+    const unitBox = new THREE.BoxGeometry(1, 1, 1);
+    const basePadInst = new THREE.InstancedMesh(unitBox, courtSandMat, volleyballCourts.length);
+    const lineTapeInst = new THREE.InstancedMesh(unitBox, whiteStuccoMat, volleyballCourts.length);
+    const innerSandInst = new THREE.InstancedMesh(unitBox, courtSandMat, volleyballCourts.length);
+    const postInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.11, 0.12, 2.8, 8), timberPostMat, volleyballCourts.length * 2);
+    const netInst = new THREE.InstancedMesh(unitBox, netMat, volleyballCourts.length);
 
-    const basePad = new THREE.Mesh(new THREE.BoxGeometry(vc.widthM, 2.2, vc.depthM), courtSandMat);
-    basePad.position.y = -0.98;
-    const lineTape = new THREE.Mesh(new THREE.BoxGeometry(vc.widthM - 1.4, 0.08, vc.depthM - 1.4), whiteStuccoMat);
-    lineTape.position.y = 0.13;
-    const innerSand = new THREE.Mesh(new THREE.BoxGeometry(vc.widthM - 1.7, 0.10, vc.depthM - 1.7), courtSandMat);
-    innerSand.position.y = 0.14;
-    vGrp.add(basePad, lineTape, innerSand);
+    volleyballCourts.forEach((vc, i) => {
+      _euler.set(0, vc.yawRad, 0);
+      _quat.setFromEuler(_euler);
 
-    for (const sz of [-vc.depthM * 0.46, vc.depthM * 0.46]) {
-      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.12, 2.8, 8), timberPostMat);
-      post.position.set(0, 1.4, sz);
-      vGrp.add(post);
-    }
-    const net = new THREE.Mesh(new THREE.BoxGeometry(0.1, 1.15, vc.depthM * 0.9), netMat);
-    net.position.set(0, 2.15, 0);
-    vGrp.add(net);
-    grp.add(vGrp);
+      _pos.set(vc.x, vc.y - 0.98, vc.z);
+      _scale.set(vc.widthM, 2.2, vc.depthM);
+      _mat4.compose(_pos, _quat, _scale);
+      basePadInst.setMatrixAt(i, _mat4);
+
+      _pos.set(vc.x, vc.y + 0.13, vc.z);
+      _scale.set(vc.widthM - 1.4, 0.08, vc.depthM - 1.4);
+      _mat4.compose(_pos, _quat, _scale);
+      lineTapeInst.setMatrixAt(i, _mat4);
+
+      _pos.set(vc.x, vc.y + 0.14, vc.z);
+      _scale.set(vc.widthM - 1.7, 0.10, vc.depthM - 1.7);
+      _mat4.compose(_pos, _quat, _scale);
+      innerSandInst.setMatrixAt(i, _mat4);
+
+      _pos.set(vc.x, vc.y + 2.15, vc.z);
+      _scale.set(0.1, 1.15, vc.depthM * 0.9);
+      _mat4.compose(_pos, _quat, _scale);
+      netInst.setMatrixAt(i, _mat4);
+
+      _scale.set(1, 1, 1);
+      [-1, 1].forEach((sideSign, sIdx) => {
+        _partOffset.set(0, 1.4, sideSign * vc.depthM * 0.46).applyQuaternion(_quat);
+        _pos.set(vc.x + _partOffset.x, vc.y + _partOffset.y, vc.z + _partOffset.z);
+        _mat4.compose(_pos, _quat, _scale);
+        postInst.setMatrixAt(i * 2 + sIdx, _mat4);
+      });
+    });
+
+    [basePadInst, lineTapeInst, innerSandInst, postInst, netInst].forEach((inst) => {
+      inst.instanceMatrix.needsUpdate = true;
+      inst.computeBoundingSphere();
+      grp.add(inst);
+    });
   }
 
-  // VIP Coastal Cabana Rows (3 timber-framed draped linen cabanas per bay)
+  // VIP Coastal Cabana Rows (instanced 3 timber-framed draped linen cabanas per bay)
   const cabanas = facilities.filter((f) => f.kind === 'cabana_row');
-  for (const cb of cabanas) {
-    const cGrp = new THREE.Group();
-    cGrp.position.set(cb.x, cb.y, cb.z);
-    cGrp.rotation.y = cb.yawRad;
-
-    const deck = new THREE.Mesh(new THREE.BoxGeometry(cb.widthM, 3.2, cb.depthM), woodMat);
-    deck.position.y = -1.42;
-    cGrp.add(deck);
-
-    for (let k = -1; k <= 1; k++) {
-      const ox = k * (cb.widthM * 0.31);
-      for (const sx of [-1.8, 1.8]) {
-        for (const sz of [-1.9, 1.9]) {
-          const post = new THREE.Mesh(new THREE.BoxGeometry(0.18, 2.9, 0.18), timberPostMat);
-          post.position.set(ox + sx, 1.55, sz);
-          cGrp.add(post);
-        }
-      }
-      const roof = new THREE.Mesh(new THREE.ConeGeometry(2.8, 0.9, 4), whiteStuccoMat);
-      roof.rotation.y = Math.PI * 0.25;
-      roof.position.set(ox, 3.35, 0);
-      cGrp.add(roof);
+  if (cabanas.length > 0) {
+    const cbDeckInst = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), woodMat, cabanas.length);
+    const cbPostInst = new THREE.InstancedMesh(new THREE.BoxGeometry(0.18, 2.9, 0.18), timberPostMat, cabanas.length * 12);
+    const cbRoofGeo = new THREE.ConeGeometry(2.8, 0.9, 4);
+    cbRoofGeo.rotateY(Math.PI * 0.25);
+    const cbRoofMat = new THREE.MeshStandardMaterial({ color: 0xf4efe6, roughness: 0.68 });
+    if (pbrSuite) {
+      pbrSuite.bindMaterial('roof_tile', cbRoofMat, {
+        albedo: false,
+        normal: true,
+        roughness: true,
+        normalScale: 0.55,
+      });
     }
-    grp.add(cGrp);
+    const cbRoofInst = new THREE.InstancedMesh(cbRoofGeo, cbRoofMat, cabanas.length * 3);
+
+    cabanas.forEach((cb, i) => {
+      _euler.set(0, cb.yawRad, 0);
+      _quat.setFromEuler(_euler);
+
+      _pos.set(cb.x, cb.y - 1.42, cb.z);
+      _scale.set(cb.widthM, 3.2, cb.depthM);
+      _mat4.compose(_pos, _quat, _scale);
+      cbDeckInst.setMatrixAt(i, _mat4);
+
+      _scale.set(1, 1, 1);
+      let postSub = 0;
+      let roofSub = 0;
+      for (let k = -1; k <= 1; k++) {
+        const ox = k * (cb.widthM * 0.31);
+        for (const sx of [-1.8, 1.8]) {
+          for (const sz of [-1.9, 1.9]) {
+            _partOffset.set(ox + sx, 1.55, sz).applyQuaternion(_quat);
+            _pos.set(cb.x + _partOffset.x, cb.y + _partOffset.y, cb.z + _partOffset.z);
+            _mat4.compose(_pos, _quat, _scale);
+            cbPostInst.setMatrixAt(i * 12 + postSub++, _mat4);
+          }
+        }
+        _partOffset.set(ox, 3.35, 0).applyQuaternion(_quat);
+        _pos.set(cb.x + _partOffset.x, cb.y + _partOffset.y, cb.z + _partOffset.z);
+        _mat4.compose(_pos, _quat, _scale);
+        cbRoofInst.setMatrixAt(i * 3 + roofSub++, _mat4);
+      }
+    });
+    [cbDeckInst, cbPostInst, cbRoofInst].forEach((inst) => {
+      inst.instanceMatrix.needsUpdate = true;
+      inst.computeBoundingSphere();
+      grp.add(inst);
+    });
   }
 
   // Marina Piers + Tourist Piers with finger docks, yachts, and tall-masted sailboats
@@ -2925,39 +3221,61 @@ function buildCoastalResortStructures(
   const sailMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.5, side: THREE.DoubleSide });
   const mastMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.35, metalness: 0.78 });
 
-  for (const p of piers) {
-    const pGrp = new THREE.Group();
-    pGrp.position.set(p.x, p.y, p.z);
-    pGrp.rotation.y = p.yawRad;
+  if (piers.length > 0) {
+    const unitBox = new THREE.BoxGeometry(1, 1, 1);
+    const pierDeckTransforms: THREE.Matrix4[] = [];
+    const pierPostTransforms: THREE.Matrix4[] = [];
 
-    const mainDeck = new THREE.Mesh(new THREE.BoxGeometry(p.widthM, 0.55, p.depthM), woodMat);
-    mainDeck.position.y = 0.2;
-    pGrp.add(mainDeck);
+    for (const p of piers) {
+      _euler.set(0, p.yawRad, 0);
+      _quat.setFromEuler(_euler);
 
-    const postGeo = new THREE.CylinderGeometry(0.32, 0.34, 9.5, 7);
-    const numPairs = Math.max(3, Math.floor(p.widthM / 7));
-    for (let k = 0; k <= numPairs; k++) {
-      const px = -p.widthM * 0.46 + (k / numPairs) * p.widthM * 0.92;
-      for (const sz of [-p.depthM * 0.42, p.depthM * 0.42]) {
-        const post = new THREE.Mesh(postGeo, timberPostMat);
-        post.position.set(px, -3.5, sz);
-        pGrp.add(post);
+      _pos.set(p.x, p.y + 0.2, p.z);
+      _scale.set(p.widthM, 0.55, p.depthM);
+      pierDeckTransforms.push(new THREE.Matrix4().compose(_pos, _quat, _scale));
+
+      _scale.set(1, 1, 1);
+      const numPairs = Math.max(3, Math.floor(p.widthM / 7));
+      for (let k = 0; k <= numPairs; k++) {
+        const px = -p.widthM * 0.46 + (k / numPairs) * p.widthM * 0.92;
+        for (const sz of [-p.depthM * 0.42, p.depthM * 0.42]) {
+          _partOffset.set(px, -3.5, sz).applyQuaternion(_quat);
+          _pos.set(p.x + _partOffset.x, p.y + _partOffset.y, p.z + _partOffset.z);
+          pierPostTransforms.push(new THREE.Matrix4().compose(_pos, _quat, _scale));
+        }
+      }
+
+      if (p.kind === 'marina_pier') {
+        _partOffset.set(p.widthM * 0.48, 0.2, 0).applyQuaternion(_quat);
+        _pos.set(p.x + _partOffset.x, p.y + _partOffset.y, p.z + _partOffset.z);
+        _scale.set(6.5, 0.55, 42);
+        pierDeckTransforms.push(new THREE.Matrix4().compose(_pos, _quat, _scale));
+
+        for (const fOff of [-15, 15]) {
+          _partOffset.set(p.widthM * 0.14, 0.18, fOff).applyQuaternion(_quat);
+          _pos.set(p.x + _partOffset.x, p.y + _partOffset.y, p.z + _partOffset.z);
+          _scale.set(18, 0.48, 3.6);
+          pierDeckTransforms.push(new THREE.Matrix4().compose(_pos, _quat, _scale));
+        }
       }
     }
 
+    const pierDeckInst = new THREE.InstancedMesh(unitBox, woodMat, pierDeckTransforms.length);
+    pierDeckTransforms.forEach((m, i) => pierDeckInst.setMatrixAt(i, m));
+    pierDeckInst.instanceMatrix.needsUpdate = true;
+    pierDeckInst.computeBoundingSphere();
+
+    const pierPostGeo = new THREE.CylinderGeometry(0.32, 0.34, 9.5, 7);
+    const pierPostInst = new THREE.InstancedMesh(pierPostGeo, timberPostMat, pierPostTransforms.length);
+    pierPostTransforms.forEach((m, i) => pierPostInst.setMatrixAt(i, m));
+    pierPostInst.instanceMatrix.needsUpdate = true;
+    pierPostInst.computeBoundingSphere();
+    grp.add(pierDeckInst, pierPostInst);
+  }
+
+  for (const p of piers) {
     if (p.kind === 'marina_pier') {
-      // T-head end dock + 2 finger slips extending north & south
-      const tHead = new THREE.Mesh(new THREE.BoxGeometry(6.5, 0.55, 42), woodMat);
-      tHead.position.set(p.widthM * 0.48, 0.2, 0);
-      pGrp.add(tHead);
-
-      for (const fOff of [-15, 15]) {
-        const finger = new THREE.Mesh(new THREE.BoxGeometry(18, 0.48, 3.6), woodMat);
-        finger.position.set(p.widthM * 0.14, 0.18, fOff);
-        pGrp.add(finger);
-      }
-
-      // Moored sailboats + motor yachts in the marina slips
+      // Moored sailboats + motor yachts in the marina slips (animated independently in update())
       const boatOffsets = [
         { dx: p.widthM * 0.18, dz: -8.5, yaw: 0.1, isSail: true },
         { dx: p.widthM * 0.18, dz: 8.5, yaw: -0.08, isSail: false },
@@ -3005,19 +3323,29 @@ function buildCoastalResortStructures(
       mooredBoats.push(boat);
       grp.add(boat);
     }
-
-    grp.add(pGrp);
   }
 
   return { group: grp, mooredBoats, hotelWindowMat };
 }
 
-function buildHilltopCommTower(spec: CommTowerSpec, isSoftwareGl: boolean) {
+function buildHilltopCommTower(
+  spec: CommTowerSpec,
+  isSoftwareGl: boolean,
+  pbrSuite?: PbrMaterialSuite
+) {
   const grp = new THREE.Group();
   grp.name = 'HilltopCommunicationTower';
   grp.position.set(spec.x, spec.y, spec.z);
 
-  const concreteMat = new THREE.MeshStandardMaterial({ color: 0x8f969e, roughness: 0.9, metalness: 0.05 });
+  const concreteMat = new THREE.MeshStandardMaterial({ color: 0xa4acb4, roughness: 0.9, metalness: 0.05 });
+  if (pbrSuite) {
+    pbrSuite.bindMaterial('concrete', concreteMat, {
+      albedo: true,
+      normal: true,
+      roughness: true,
+      normalScale: 0.75,
+    });
+  }
   const gravelMat = new THREE.MeshStandardMaterial({ color: 0x716c63, roughness: 0.94 });
   const steelMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.38, metalness: 0.82 });
   const dishMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.4, metalness: 0.22, side: THREE.DoubleSide });
@@ -3163,7 +3491,8 @@ function buildHilltopCommTower(spec: CommTowerSpec, isSoftwareGl: boolean) {
 function buildIslandLighthouse(
   spec: LighthouseSpec,
   maxAnisotropy: number,
-  isSoftwareGl: boolean
+  isSoftwareGl: boolean,
+  pbrSuite?: PbrMaterialSuite
 ) {
   const grp = new THREE.Group();
   grp.name = 'NorthernIslandLighthouse';
@@ -3182,9 +3511,14 @@ function buildIslandLighthouse(
     }
   });
 
-  const rockPlinthMat = new THREE.MeshStandardMaterial({ color: 0x57534e, roughness: 0.92, metalness: 0.04 });
+  const rockPlinthMat = new THREE.MeshStandardMaterial({ color: 0x8f887d, roughness: 0.92, metalness: 0.04 });
   const keeperWallMat = new THREE.MeshStandardMaterial({ color: 0xf4efe6, roughness: 0.72 });
-  const keeperRoofMat = new THREE.MeshStandardMaterial({ color: 0x9a432a, roughness: 0.76 });
+  const keeperRoofMat = new THREE.MeshStandardMaterial({ color: 0xb65438, roughness: 0.74 });
+  if (pbrSuite) {
+    pbrSuite.bindMaterial('stone', rockPlinthMat, { albedo: true, normal: true, roughness: true, normalScale: 0.9 });
+    pbrSuite.bindMaterial('stone', keeperWallMat, { albedo: false, normal: true, roughness: true, normalScale: 0.45 });
+    pbrSuite.bindMaterial('roof_tile', keeperRoofMat, { albedo: true, normal: true, roughness: true, normalScale: 0.9 });
+  }
   const keeperWinMat = new THREE.MeshStandardMaterial({
     color: 0x1e293b,
     emissive: new THREE.Color(0xffd27a),
@@ -3313,7 +3647,8 @@ function buildIslandLighthouse(
 export function createUrbanAndCoastSystem(
   scenario: ScenarioDefinition,
   maxAnisotropy: number,
-  isSoftwareGl: boolean
+  isSoftwareGl: boolean,
+  pbrSuite?: PbrMaterialSuite
 ): UrbanAndCoastSystem {
   const plan = generateWorldInfrastructure(scenario);
   const group = new THREE.Group();
@@ -3370,19 +3705,29 @@ export function createUrbanAndCoastSystem(
     roughness: 0.5,
     metalness: 0.65,
   });
+  if (pbrSuite) {
+    pbrSuite.bindMaterial('concrete', sidewalkCurbMat, {
+      albedo: false,
+      normal: true,
+      roughness: true,
+      normalScale: 0.65,
+    });
+    pbrSuite.bindMaterial('concrete', bridgeConcreteMat, {
+      albedo: true,
+      normal: true,
+      roughness: true,
+      normalScale: 0.7,
+    });
+  }
   disposables.push(roadMat, sidewalkCurbMat, bridgeSteelMat, bridgeConcreteMat, railMat);
 
+  // Batch all road ribbons and sidewalk curbs into 1+1 merged static draw calls
   const pickableRoadMeshes: THREE.Mesh[] = [];
+  const roadGeos: THREE.BufferGeometry[] = [];
+  const curbGeos: THREE.BufferGeometry[] = [];
   for (const road of plan.roads) {
     if (road.points.length < 2) continue;
-    const roadGeo = buildRoadRibbonGeometry(road);
-    disposables.push(roadGeo);
-
-    const roadMesh = new THREE.Mesh(roadGeo, roadMat);
-    roadMesh.receiveShadow = true;
-    roadMesh.userData.roadId = road.id;
-    pickableRoadMeshes.push(roadMesh);
-    group.add(roadMesh);
+    roadGeos.push(buildRoadRibbonGeometry(road));
 
     if (road.isBridge) {
       group.add(
@@ -3395,17 +3740,34 @@ export function createUrbanAndCoastSystem(
         )
       );
     } else {
-      const curbGeo = buildCurbSkirtGeometry(road);
-      disposables.push(curbGeo);
-      const curbMesh = new THREE.Mesh(curbGeo, sidewalkCurbMat);
-      curbMesh.receiveShadow = true;
-      group.add(curbMesh);
+      curbGeos.push(buildCurbSkirtGeometry(road));
+    }
+  }
+  if (roadGeos.length > 0) {
+    const mergedRoadGeo = mergeGeometries(roadGeos, false);
+    roadGeos.forEach((g) => g.dispose());
+    if (mergedRoadGeo) {
+      disposables.push(mergedRoadGeo);
+      const mergedRoadMesh = new THREE.Mesh(mergedRoadGeo, roadMat);
+      mergedRoadMesh.receiveShadow = true;
+      pickableRoadMeshes.push(mergedRoadMesh);
+      group.add(mergedRoadMesh);
+    }
+  }
+  if (curbGeos.length > 0) {
+    const mergedCurbGeo = mergeGeometries(curbGeos, false);
+    curbGeos.forEach((g) => g.dispose());
+    if (mergedCurbGeo) {
+      disposables.push(mergedCurbGeo);
+      const mergedCurbMesh = new THREE.Mesh(mergedCurbGeo, sidewalkCurbMat);
+      mergedCurbMesh.receiveShadow = true;
+      group.add(mergedCurbMesh);
     }
   }
 
   // Flat concrete block foundation pads under stepped town blocks (soil strictly 0.15m below)
-  const terracePadsGrp = buildBlockTerracePads(plan.blockTerraces, textures.concreteTex);
-  const roundaboutsGrp = buildRoundaboutPlazas(plan.intersections);
+  const terracePadsGrp = buildBlockTerracePads(plan.blockTerraces, textures.concreteTex, pbrSuite);
+  const roundaboutsGrp = buildRoundaboutPlazas(plan.intersections, pbrSuite);
   const courtyardPathsGrp = buildCourtyardWalkways(plan.courtyardPaths, textures.sidewalkTex);
   group.add(terracePadsGrp, roundaboutsGrp, courtyardPathsGrp);
 
@@ -3417,7 +3779,8 @@ export function createUrbanAndCoastSystem(
   const amenities = buildBusStopsAndFurniture(
     plan.busStops,
     plan.streetFurniture,
-    plan.evacuationShelters
+    plan.evacuationShelters,
+    pbrSuite
   );
   group.add(crosswalkRes.group, signalSys.group, roadSignsRes.group, amenities.group);
 
@@ -3426,25 +3789,28 @@ export function createUrbanAndCoastSystem(
     plan.buildings,
     textures.facadeMap,
     textures.emissiveMap,
-    isSoftwareGl
+    isSoftwareGl,
+    pbrSuite
   );
-  const parksGroup = buildTownParks(plan.parks, textures.sidewalkTex);
-  const urbanTreesGroup = buildUrbanTreesSystem(plan.urbanTrees, isSoftwareGl);
+  const parksGroup = buildTownParks(plan.parks, textures.sidewalkTex, pbrSuite);
+  const urbanTreesGroup = buildUrbanTreesSystem(plan.urbanTrees, isSoftwareGl, pbrSuite);
   group.add(buildingsRes.group, parksGroup, urbanTreesGroup);
 
   const resort = buildCoastalResortStructures(
     plan.coastalFacilities,
     textures.woodDeckTex,
     textures.bambooCanopyTex,
-    isSoftwareGl
+    isSoftwareGl,
+    pbrSuite
   );
   const wetlandWalkwayGrp = buildWetlandStoneGravelWalkway(
     plan.wetlandWalkway,
     textures.gravelTex,
-    textures.concreteTex
+    textures.concreteTex,
+    pbrSuite
   );
-  const commTowerSys = buildHilltopCommTower(plan.commTower, isSoftwareGl);
-  const lighthouseSys = buildIslandLighthouse(plan.lighthouse, maxAnisotropy, isSoftwareGl);
+  const commTowerSys = buildHilltopCommTower(plan.commTower, isSoftwareGl, pbrSuite);
+  const lighthouseSys = buildIslandLighthouse(plan.lighthouse, maxAnisotropy, isSoftwareGl, pbrSuite);
   disposables.push(lighthouseSys.stripeTex);
   group.add(resort.group, wetlandWalkwayGrp, commTowerSys.group, lighthouseSys.group);
 
@@ -4188,11 +4554,9 @@ export function createUrbanAndCoastSystem(
     signalSys.updateSignals(worldLife.trafficSignals ?? [], elapsed);
 
     // 2. Pulse evacuation shelter beacon rings when flood/evac active
-    for (let s = 0; s < amenities.shelterRings.length; s++) {
-      const ring = amenities.shelterRings[s];
-      const mat = ring.material as THREE.MeshBasicMaterial;
-      mat.opacity = worldLife.evacuationActive
-        ? 0.48 + Math.sin(elapsed * 4.5 + s) * 0.35
+    if (amenities.shelterRingMat) {
+      amenities.shelterRingMat.opacity = worldLife.evacuationActive
+        ? 0.48 + Math.sin(elapsed * 4.5) * 0.35
         : 0.22;
     }
 

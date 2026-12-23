@@ -1,6 +1,8 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { groundHeightAt, macroRiverHalfWidth, riverCenterZ } from '../sim/hydrology';
 import { Obstacle, ScenarioDefinition } from '../sim/types';
+import type { PbrMaterialSuite } from './pbrMaterials';
 import {
   buildFluvialBoulderGeometry,
   buildGnarledTrunkGeometry,
@@ -623,7 +625,7 @@ export function buildHumanModel(): HumanRig {
 }
 
 // Composite 4–6 part obstacle models (bridge pier + girder, timber raft, rock, flooded building)
-export function buildObstacleModel(obs: Obstacle): THREE.Group {
+export function buildObstacleModel(obs: Obstacle, pbrSuite?: PbrMaterialSuite): THREE.Group {
   const group = new THREE.Group();
   group.position.set(obs.x, 0, obs.z);
 
@@ -638,6 +640,20 @@ export function buildObstacleModel(obs: Obstacle): THREE.Group {
       roughness: 0.68,
       metalness: 0.2,
     });
+    if (pbrSuite) {
+      pbrSuite.bindMaterial('concrete', concreteMat, {
+        albedo: false,
+        normal: true,
+        roughness: true,
+        normalScale: 0.85,
+      });
+      pbrSuite.bindMaterial('concrete', capMat, {
+        albedo: false,
+        normal: true,
+        roughness: true,
+        normalScale: 0.65,
+      });
+    }
     const steelMat = new THREE.MeshStandardMaterial({
       color: 0x334155,
       roughness: 0.42,
@@ -728,10 +744,24 @@ export function buildObstacleModel(obs: Obstacle): THREE.Group {
       metalness: 0.12,
     });
     const roofMat = new THREE.MeshStandardMaterial({
-      color: 0x334155,
-      roughness: 0.55,
-      metalness: 0.3,
+      color: 0x8b4a39,
+      roughness: 0.62,
+      metalness: 0.12,
     });
+    if (pbrSuite) {
+      pbrSuite.bindMaterial('concrete', wallMat, {
+        albedo: false,
+        normal: true,
+        roughness: true,
+        normalScale: 0.75,
+      });
+      pbrSuite.bindMaterial('roof_tile', roofMat, {
+        albedo: true,
+        normal: true,
+        roughness: true,
+        normalScale: 0.85,
+      });
+    }
     const windowMat = new THREE.MeshStandardMaterial({
       color: 0x1e3a5f,
       roughness: 0.2,
@@ -781,26 +811,56 @@ export function buildObstacleModel(obs: Obstacle): THREE.Group {
       roughness: 0.62, // Semi-polished stone & wet lower glaze
       metalness: 0.06,
     });
+    if (pbrSuite) {
+      pbrSuite.bindMaterial('stone', rockMat, {
+        albedo: false,
+        normal: true,
+        roughness: true,
+        normalScale: 1.05,
+      });
+    }
     const baseSeed = obs.id.split('').reduce((acc, ch) => acc + ch.charCodeAt(0), 101);
+    const rockGeos: THREE.BufferGeometry[] = [];
+    const _rMatrix = new THREE.Matrix4();
+    const _rPos = new THREE.Vector3();
+    const _rQuat = new THREE.Quaternion();
+    const _rEuler = new THREE.Euler();
+    const _rScale = new THREE.Vector3();
+
     for (let i = 0; i < 4; i++) {
       const rGeo = buildFluvialBoulderGeometry(baseSeed + i * 29, 2, 1.05);
       const scaleFactor = obs.radius * (0.74 - i * 0.11);
-      const rock = new THREE.Mesh(rGeo, rockMat);
-      rock.scale.set(
-        scaleFactor * 1.06,
-        Math.max(obs.height * (0.72 - i * 0.06), scaleFactor * 0.78),
-        scaleFactor * 0.96
-      );
-      rock.position.set(
+      _rPos.set(
         (i - 1.4) * 0.62,
         0.26 + (i === 0 ? 0.18 : (i % 2) * 0.10),
         (i === 0 ? 0 : i % 2 === 0 ? 0.52 : -0.5)
       );
-      // Orient rounded upstream nose toward incoming -X flow
-      rock.rotation.set(0, ((i % 3) - 1) * 0.16, 0);
-      rock.castShadow = true;
-      rock.receiveShadow = true;
-      group.add(rock);
+      _rEuler.set(0, ((i % 3) - 1) * 0.16, 0);
+      _rQuat.setFromEuler(_rEuler);
+      _rScale.set(
+        scaleFactor * 1.06,
+        Math.max(obs.height * (0.72 - i * 0.06), scaleFactor * 0.78),
+        scaleFactor * 0.96
+      );
+      _rMatrix.compose(_rPos, _rQuat, _rScale);
+      rGeo.applyMatrix4(_rMatrix);
+      rockGeos.push(rGeo);
+    }
+
+    const mergedRocks = mergeGeometries(rockGeos, false);
+    if (mergedRocks) {
+      rockGeos.forEach((g) => g.dispose());
+      const rockOutcrop = new THREE.Mesh(mergedRocks, rockMat);
+      rockOutcrop.castShadow = true;
+      rockOutcrop.receiveShadow = true;
+      group.add(rockOutcrop);
+    } else {
+      for (const g of rockGeos) {
+        const rock = new THREE.Mesh(g, rockMat);
+        rock.castShadow = true;
+        rock.receiveShadow = true;
+        group.add(rock);
+      }
     }
   }
 
@@ -808,7 +868,10 @@ export function buildObstacleModel(obs: Obstacle): THREE.Group {
 }
 
 // Composite Rescue Command Jetty & Telemetry Mast on the upstream riverbank
-export function buildRescueStation(scenario: ScenarioDefinition): THREE.Group {
+export function buildRescueStation(
+  scenario: ScenarioDefinition,
+  pbrSuite?: PbrMaterialSuite
+): THREE.Group {
   const group = new THREE.Group();
   const baseX = -35;
   const baseZ = riverCenterZ(baseX, scenario.id) + macroRiverHalfWidth(baseX, scenario) + 3.2;
@@ -816,7 +879,7 @@ export function buildRescueStation(scenario: ScenarioDefinition): THREE.Group {
   group.position.set(baseX, 0, baseZ);
 
   const woodMat = new THREE.MeshStandardMaterial({
-    color: 0x6b4c35,
+    color: 0xffffff,
     roughness: 0.85,
     metalness: 0.05,
   });
@@ -826,22 +889,42 @@ export function buildRescueStation(scenario: ScenarioDefinition): THREE.Group {
     metalness: 0.82,
   });
   const shelterMat = new THREE.MeshStandardMaterial({
-    color: 0x334155,
-    roughness: 0.58,
-    metalness: 0.35,
+    color: 0x475569,
+    roughness: 0.68,
+    metalness: 0.25,
   });
-
-  // 1. Jetty pilings extending toward river edge
-  for (let i = 0; i < 4; i++) {
-    [-1.4, 1.4].forEach((xOff) => {
-      const pile = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.16, 0.18, groundY + 1.4, 8),
-        woodMat
-      );
-      pile.position.set(xOff, (groundY + 0.6) * 0.5, -i * 1.25);
-      group.add(pile);
+  if (pbrSuite) {
+    pbrSuite.bindMaterial('wood', woodMat, {
+      albedo: true,
+      normal: true,
+      roughness: true,
+      normalScale: 0.85,
     });
+    pbrSuite.bindMaterial('concrete', shelterMat, {
+      albedo: false,
+      normal: true,
+      roughness: true,
+      normalScale: 0.7,
+    });
+  } else {
+    woodMat.color.setHex(0x6b4c35);
   }
+
+  // 1. Jetty pilings extending toward river edge (single GPU InstancedMesh)
+  const pileGeo = new THREE.CylinderGeometry(0.16, 0.18, groundY + 1.4, 8);
+  const pileInst = new THREE.InstancedMesh(pileGeo, woodMat, 8);
+  const _pileDummy = new THREE.Object3D();
+  let pileIdx = 0;
+  for (let i = 0; i < 4; i++) {
+    for (const xOff of [-1.4, 1.4]) {
+      _pileDummy.position.set(xOff, (groundY + 0.6) * 0.5, -i * 1.25);
+      _pileDummy.updateMatrix();
+      pileInst.setMatrixAt(pileIdx++, _pileDummy.matrix);
+    }
+  }
+  pileInst.instanceMatrix.needsUpdate = true;
+  pileInst.computeBoundingSphere();
+  group.add(pileInst);
 
   // 2. Pier deck platform
   const deck = new THREE.Mesh(

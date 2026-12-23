@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "description": "Material Maker PBR texture overrides for HydroTwin SAR. Put albedo, normal, roughness PNG/WebP/JPG files in subfolders and register them under overrides.",
+  "overrides": {}
+}

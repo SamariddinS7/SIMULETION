@@ -74,6 +74,11 @@ export interface UiStrings {
   contextRestoring: string;
   soundOn: string;
   soundOff: string;
+  graphicsQuality: string;
+  qualityLow: string;
+  qualityMedium: string;
+  qualityHigh: string;
+  qualitySoftwareNote: string;
   phaseLabels: Record<string, string>;
   usvModeLabels: Record<string, string>;
   humanStateLabels: Record<string, string>;
@@ -213,6 +218,11 @@ export const UI_STRINGS: Record<UiLanguage, UiStrings> = {
     contextRestoring: 'Grafik kontekst tiklanishini kutmoqda.',
     soundOn: 'Ovoz',
     soundOff: 'Ovoz o‘chiq',
+    graphicsQuality: 'Sifat',
+    qualityLow: 'Past',
+    qualityMedium: "O'rta",
+    qualityHigh: 'Yuqori',
+    qualitySoftwareNote: 'Software GL: CSM/AO o‘chiq',
     phaseLabels: {
       standby: 'Kutish',
       aerial_search: 'Havo qidiruvi',
@@ -384,6 +394,11 @@ export const UI_STRINGS: Record<UiLanguage, UiStrings> = {
     contextRestoring: 'Waiting for graphics context restoration.',
     soundOn: 'Audio',
     soundOff: 'Muted',
+    graphicsQuality: 'Quality',
+    qualityLow: 'Low',
+    qualityMedium: 'Medium',
+    qualityHigh: 'High',
+    qualitySoftwareNote: 'Software GL: CSM/AO off',
     phaseLabels: {
       standby: 'Standby',
       aerial_search: 'Aerial Search',
