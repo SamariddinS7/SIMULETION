@@ -6,6 +6,7 @@ export async function POST(req: NextRequest) {
   const guardRes = guardApiRequest(req, {
     routeKey: 'gemini-grounding',
     maxRequests: 30,
+    globalMaxRequests: 120,
     windowMs: 60_000,
   });
   if (guardRes) return guardRes;

@@ -31,6 +31,7 @@ interface GeminiIntelDrawerProps {
   placedModels?: PlacedModelInstance[];
   onApplyAiActions?: (actions: AiPlacementAction[]) => void;
   onOpenLibrary?: () => void;
+  onAuthRequired?: () => void;
   defaultTab?: IntelTab;
   uiLang?: UiLanguage;
 }
@@ -68,6 +69,7 @@ export default function GeminiIntelDrawer({
   placedModels = [],
   onApplyAiActions,
   onOpenLibrary,
+  onAuthRequired,
   defaultTab = 'chat',
   uiLang = 'uz',
 }: GeminiIntelDrawerProps) {
@@ -141,6 +143,9 @@ export default function GeminiIntelDrawer({
         );
         const data = await res.json();
         if (!res.ok) {
+          if (res.status === 401) {
+            onAuthRequired?.();
+          }
           setResearchError(data.error || 'Polling failed');
           setResearchStatus('failed');
           return;
@@ -155,7 +160,23 @@ export default function GeminiIntelDrawer({
       }
     }, 5000);
     return () => window.clearInterval(timer);
-  }, [researchId, researchStatus]);
+  }, [researchId, researchStatus, onAuthRequired]);
+
+  useEffect(() => {
+    if (!open || !onAuthRequired) return;
+    let cancelled = false;
+    fetch('/api/auth/access')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!cancelled && data?.required && !data?.authenticated) {
+          onAuthRequired();
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [open, onAuthRequired]);
 
   if (!open) return null;
 
@@ -196,6 +217,7 @@ export default function GeminiIntelDrawer({
       });
       const data = await res.json();
       if (!res.ok) {
+        if (res.status === 401) onAuthRequired?.();
         setAnalyzeError(data.error || `Request failed (${res.status})`);
       } else {
         setAnalyzeResult(data.text || '');
@@ -225,6 +247,7 @@ export default function GeminiIntelDrawer({
       });
       const data = await res.json();
       if (!res.ok) {
+        if (res.status === 401) onAuthRequired?.();
         setGroundingError(data.error || `Grounding failed (${res.status})`);
       } else {
         setGroundingResult(data.text || '');
@@ -267,6 +290,7 @@ export default function GeminiIntelDrawer({
       });
       const data = await res.json();
       if (!res.ok) {
+        if (res.status === 401) onAuthRequired?.();
         setEmbedError(data.error || `Embedding match failed (${res.status})`);
       } else {
         setEmbedMatches(Array.isArray(data.matches) ? data.matches : []);
@@ -292,6 +316,7 @@ export default function GeminiIntelDrawer({
       });
       const data = await res.json();
       if (!res.ok) {
+        if (res.status === 401) onAuthRequired?.();
         setResearchError(data.error || `Deep Research failed (${res.status})`);
         setResearchStatus('failed');
       } else {
@@ -334,6 +359,7 @@ export default function GeminiIntelDrawer({
       });
       const data = await res.json();
       if (!res.ok) {
+        if (res.status === 401) onAuthRequired?.();
         setChatError(data.error || `AI Chat xatosi (${res.status})`);
       } else {
         const actions: AiPlacementAction[] = Array.isArray(data.actions)

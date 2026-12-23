@@ -36,6 +36,7 @@ export async function POST(req: NextRequest) {
   const guardRes = guardApiRequest(req, {
     routeKey: 'gemini-deep-research-post',
     maxRequests: 10,
+    globalMaxRequests: 40,
     windowMs: 60_000,
   });
   if (guardRes) return guardRes;
@@ -83,6 +84,7 @@ export async function GET(req: NextRequest) {
   const guardRes = guardApiRequest(req, {
     routeKey: 'gemini-deep-research-get',
     maxRequests: 30,
+    globalMaxRequests: 120,
     windowMs: 60_000,
   });
   if (guardRes) return guardRes;

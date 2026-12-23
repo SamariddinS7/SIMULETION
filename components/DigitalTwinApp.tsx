@@ -34,6 +34,7 @@ import BasinHeightmapMap from '@/components/BasinHeightmapMap';
 import TelemetryDrawer from '@/components/TelemetryDrawer';
 import ScenarioDrawer from '@/components/ScenarioDrawer';
 import GeminiIntelDrawer from '@/components/GeminiIntelDrawer';
+import AccessKeyModal from '@/components/AccessKeyModal';
 import ModelLibraryDrawer, { SplitSavePayload } from '@/components/ModelLibraryDrawer';
 import ValidationDrawer from '@/components/ValidationDrawer';
 import BotanicalDrawer from '@/components/BotanicalDrawer';
@@ -47,7 +48,6 @@ import FloatingRadarOverlay from '@/components/FloatingRadarOverlay';
 import HudTelemetrySparklines from '@/components/HudTelemetrySparklines';
 import TwinCameraDock from '@/components/TwinCameraDock';
 import TwinHeaderBar from '@/components/TwinHeaderBar';
-import TwinSummaryStrip from '@/components/TwinSummaryStrip';
 import EngineSubsystemsPanel, {
   EngineSubsystemsTelemetry,
 } from '@/components/EngineSubsystemsPanel';
@@ -181,6 +181,7 @@ export default function DigitalTwinApp() {
   const [running, setRunning] = useState(false);
   const [speed, setSpeed] = useState<1 | 2 | 4>(1);
   const [activeDrawer, setActiveDrawer] = useState<ActiveDrawer>('none');
+  const [accessModalOpen, setAccessModalOpen] = useState(false);
   const [dronePanelOpen, setDronePanelOpen] = useState(false);
   const [usvPanelOpen, setUsvPanelOpen] = useState(false);
   const [dockCollapsed, setDockCollapsed] = useState(false);
@@ -1530,6 +1531,13 @@ export default function DigitalTwinApp() {
         placedModels={placedModels}
         onApplyAiActions={handleApplyAiActions}
         onOpenLibrary={() => setActiveDrawer('library')}
+        onAuthRequired={() => setAccessModalOpen(true)}
+        uiLang={uiLang}
+      />
+      <AccessKeyModal
+        open={accessModalOpen}
+        onClose={() => setAccessModalOpen(false)}
+        onAuthenticated={() => setAccessModalOpen(false)}
         uiLang={uiLang}
       />
       <ModelLibraryDrawer

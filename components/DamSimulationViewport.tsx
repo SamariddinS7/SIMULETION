@@ -2,6 +2,10 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
+import PerfMonitorOverlay, {
+  PerfMonitorHandle,
+  usePerfModeEnabled,
+} from '@/components/PerfMonitorOverlay';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import {
@@ -112,6 +116,8 @@ export default function DamSimulationViewport({
 }: DamSimulationViewportProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const [contextLost, setContextLost] = useState(false);
+  const perfEnabled = usePerfModeEnabled();
+  const perfHandleRef = useRef<PerfMonitorHandle | null>(null);
 
   const [fallbackSim] = useState<HydroWaterSimulation | null>(() =>
     hydroSim
@@ -938,6 +944,15 @@ export default function DamSimulationViewport({
       renderer.render(scene, camera);
       if (disposed || isContextLost || isRendererContextLost(renderer)) return;
 
+      if (perfHandleRef.current?.isActive()) {
+        perfHandleRef.current.recordFrame(
+          performance.now(),
+          rawDelta * 1000,
+          renderer,
+          'dam_lab'
+        );
+      }
+
       if (isSoftwareGl) {
         afterDraw(tick);
       } else {
@@ -999,6 +1014,12 @@ export default function DamSimulationViewport({
           </div>
         </div>
       )}
+      <PerfMonitorOverlay
+        enabled={perfEnabled}
+        initialScenario="dam_lab"
+        handleRef={perfHandleRef}
+        testId="dam-perf-overlay"
+      />
     </div>
   );
 }

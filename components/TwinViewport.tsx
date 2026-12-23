@@ -1,7 +1,11 @@
 'use client';
 
-import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
+import PerfMonitorOverlay, {
+  PerfMonitorHandle,
+  usePerfModeEnabled,
+} from '@/components/PerfMonitorOverlay';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
@@ -358,18 +362,8 @@ export default function TwinViewport({
 }: TwinViewportProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const [contextLost, setContextLost] = useState(false);
-  const perfEnabled = useSyncExternalStore(
-    () => () => {},
-    () => new URLSearchParams(window.location.search).get('perf') === '1',
-    () => false
-  );
-  const perfEnabledRef = useRef(perfEnabled);
-  const perfScenarioRef = useRef<HTMLSpanElement | null>(null);
-  const perfFpsRef = useRef<HTMLSpanElement | null>(null);
-  const perfCallsRef = useRef<HTMLSpanElement | null>(null);
-  const perfTrisRef = useRef<HTMLSpanElement | null>(null);
-  const perfMemRef = useRef<HTMLSpanElement | null>(null);
-  const perfGeoTexRef = useRef<HTMLSpanElement | null>(null);
+  const perfEnabled = usePerfModeEnabled();
+  const perfHandleRef = useRef<PerfMonitorHandle | null>(null);
   const replayFrameRef = useRef<ReplayFrame | null>(replayFrame);
   const presetRef = useRef<CameraPreset>(cameraPreset);
   const customPointRef = useRef<{ x: number; z: number } | null>(customCameraPoint ?? null);
@@ -2826,12 +2820,6 @@ export default function TwinViewport({
     let currentAdaptiveDpr = isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2);
     const maxNativeDpr = isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2);
     let lastQualityTuneMs = 0;
-    const isPerfMode =
-      typeof window !== 'undefined' &&
-      new URLSearchParams(window.location.search).get('perf') === '1';
-    perfEnabledRef.current = isPerfMode;
-    let perfSampleStartMs = performance.now();
-    let perfFrameCount = 0;
 
     function tick() {
       frameId = 0;
@@ -2889,40 +2877,13 @@ export default function TwinViewport({
       renderer.render(scene, camera);
       if (disposed || isContextLost || isRendererContextLost(renderer)) return;
 
-      if (perfEnabledRef.current) {
-        perfFrameCount += 1;
-        const sampleElapsedMs = nowMs - perfSampleStartMs;
-        if (sampleElapsedMs >= 400) {
-          const fps = (perfFrameCount * 1000) / sampleElapsedMs;
-          const info = renderer.info;
-          const perfMem = (
-            performance as Performance & {
-              memory?: { usedJSHeapSize: number; jsHeapSizeLimit: number };
-            }
-          ).memory;
-          if (perfScenarioRef.current) {
-            perfScenarioRef.current.textContent = simStateRef.current.scenario.id;
-          }
-          if (perfFpsRef.current) {
-            perfFpsRef.current.textContent = fps.toFixed(1);
-          }
-          if (perfCallsRef.current) {
-            perfCallsRef.current.textContent = info.render.calls.toLocaleString();
-          }
-          if (perfTrisRef.current) {
-            perfTrisRef.current.textContent = info.render.triangles.toLocaleString();
-          }
-          if (perfGeoTexRef.current) {
-            perfGeoTexRef.current.textContent = `${info.memory.geometries} / ${info.memory.textures}`;
-          }
-          if (perfMemRef.current) {
-            perfMemRef.current.textContent = perfMem
-              ? `${(perfMem.usedJSHeapSize / (1024 * 1024)).toFixed(1)} MB`
-              : 'N/A';
-          }
-          perfFrameCount = 0;
-          perfSampleStartMs = nowMs;
-        }
+      if (perfHandleRef.current?.isActive()) {
+        perfHandleRef.current.recordFrame(
+          nowMs,
+          rawDtMs,
+          renderer,
+          simStateRef.current.scenario.id
+        );
       }
 
       if (isSoftwareGl) {
@@ -3055,41 +3016,12 @@ export default function TwinViewport({
           </div>
         </div>
       )}
-      {perfEnabled && (
-        <div
-          data-testid="perf-overlay"
-          className="fixed bottom-4 left-4 z-40 rounded-lg border border-cyan-500/40 bg-[#060B14]/92 px-3 py-2 font-mono text-[11px] leading-relaxed text-slate-200 shadow-lg select-text"
-        >
-          <div className="mb-1 flex items-center justify-between gap-4 border-b border-slate-700/80 pb-1 text-[10px] uppercase tracking-wider text-cyan-300">
-            <span>PERF MONITOR</span>
-            <span ref={perfScenarioRef} className="text-slate-300 normal-case">
-              --
-            </span>
-          </div>
-          <div className="grid grid-cols-2 gap-x-4 gap-y-0.5 tabular-nums">
-            <span className="text-slate-400">FPS:</span>
-            <span ref={perfFpsRef} className="text-right text-emerald-300">
-              --
-            </span>
-            <span className="text-slate-400">Draw calls:</span>
-            <span ref={perfCallsRef} className="text-right text-slate-100">
-              --
-            </span>
-            <span className="text-slate-400">Triangles:</span>
-            <span ref={perfTrisRef} className="text-right text-slate-100">
-              --
-            </span>
-            <span className="text-slate-400">Geo / Tex:</span>
-            <span ref={perfGeoTexRef} className="text-right text-slate-100">
-              --
-            </span>
-            <span className="text-slate-400">JS Heap:</span>
-            <span ref={perfMemRef} className="text-right text-amber-300">
-              --
-            </span>
-          </div>
-        </div>
-      )}
+      <PerfMonitorOverlay
+        enabled={perfEnabled}
+        initialScenario={scenario.id}
+        handleRef={perfHandleRef}
+        testId="perf-overlay"
+      />
     </div>
   );
 }

@@ -116,6 +116,7 @@ export async function POST(req: NextRequest) {
   const guardRes = guardApiRequest(req, {
     routeKey: 'gemini-chat',
     maxRequests: 25,
+    globalMaxRequests: 100,
     windowMs: 60_000,
   });
   if (guardRes) return guardRes;
