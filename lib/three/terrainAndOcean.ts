@@ -9,10 +9,12 @@ import {
   getRiverConfluencePoint,
   getTributaryStreams,
   macroCoastlineX,
+  macroIslandNormalizedDist,
   macroRiverCenterZ,
   macroRiverHalfWidth,
   macroTerrainHeightAt,
   mountainLakeNormalizedDist,
+  sampleMacroTerrainMeshY,
   sampleTributaryPointAt,
   UNIFIED_WATER_PALETTE,
   upperRiverSurfaceY,
@@ -80,13 +82,16 @@ export function buildMacroTerrainMesh(
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i);
     const y = pos.getY(i);
+    const z = pos.getZ(i);
     const ny = Math.max(0, Math.min(1, normAttr.getY(i)));
     const slope = 1 - ny;
 
-    const coastProximity = Math.max(0, Math.min(1, (x - 420) / 360));
+    const eastCoastProx = Math.max(0, Math.min(1, (x - 420) / 360));
+    const outerCoastProx = Math.max(0, Math.min(1, (macroIslandNormalizedDist(x, z, scenario.id) - 0.86) / 0.14));
+    const coastProximity = Math.max(eastCoastProx, outerCoastProx);
 
     if (y < -0.3) {
-      const shelfMix = Math.max(0, Math.min(1, (x - 180) / 700));
+      const shelfMix = Math.max(Math.max(0, Math.min(1, (x - 180) / 700)), outerCoastProx);
       tmp.copy(cRiverSilt).lerp(cShelfSand, shelfMix);
     } else if (y < 0.35) {
       const t = (y + 0.3) / 0.65;
@@ -269,7 +274,13 @@ export function buildMacroTerrainMesh(
                             smoothstep(-2420.0, -2310.0, vTerrainWorldPos.x) *
                             (1.0 - smoothstep(105.0, 168.0, damZDelta)) *
                             (1.0 - smoothstep(412.0, 448.0, alt));
-        float coastSandZone = smoothstep(450.0, 740.0, vTerrainWorldPos.x) * (1.0 - smoothstep(2.8, 7.2, alt));
+        vec2 islandRel = vec2(vTerrainWorldPos.x + 3600.0, vTerrainWorldPos.z);
+        float islandRx = islandRel.x >= 0.0 ? 6000.0 : 4800.0;
+        float islandNormR = length(vec2(islandRel.x / islandRx, islandRel.y / 5100.0));
+        float outerIslandCoast = smoothstep(0.84, 0.98, islandNormR);
+        float coastProx = max(smoothstep(450.0, 740.0, vTerrainWorldPos.x), outerIslandCoast);
+        float beachSlopeKeep = 1.0 - smoothstep(0.20, 0.40, microSlopeAmt);
+        float coastSandZone = coastProx * (1.0 - smoothstep(2.8, 7.2, alt)) * mix(1.0, beachSlopeKeep, outerIslandCoast);
         float grassUpperEdge = 1580.0 + (fbmMacro - 0.5) * 420.0 - microSlopeAmt * 740.0;
         float grassAltMask = smoothstep(0.35, 2.0, alt) * (1.0 - smoothstep(grassUpperEdge - 360.0, grassUpperEdge + 160.0, alt));
         float grassSlopeMask = 1.0 - smoothstep(0.19, 0.36, microSlopeAmt + (fbmLarge - 0.5) * 0.08);
@@ -348,7 +359,7 @@ export function buildMacroTerrainMesh(
         roughnessFactor = mix(roughnessFactor, 0.55, rSnow * 0.78);`
       );
   };
-  mat.customProgramCacheKey = () => `hydrotwin-alpine-triplanar-v10-${scenario.id}`;
+  mat.customProgramCacheKey = () => `hydrotwin-alpine-triplanar-v11-${scenario.id}`;
 
   const mesh = new THREE.Mesh(geo, mat);
   mesh.receiveShadow = true;
@@ -1109,6 +1120,8 @@ const OCEAN_VERTEX_SHADER = `
   uniform float estuaryHalfW;
   uniform sampler2D depthMaskTex;
   uniform vec4 depthBounds; // minX, maxX, minZ, maxZ
+  uniform sampler2D coastDepthTex;
+  uniform vec4 coastBounds; // minX, maxX, minZ, maxZ
 
   varying vec3 vWorldPos;
   varying vec3 vWaveNormal;
@@ -1116,18 +1129,39 @@ const OCEAN_VERTEX_SHADER = `
   varying float vBathymetryDepth;
 
   float sampleShoreDepth(vec2 xz) {
-    vec2 uv = vec2(
+    vec2 uvFull = vec2(
       clamp((xz.x - depthBounds.x) / (depthBounds.y - depthBounds.x), 0.0, 1.0),
       clamp((xz.y - depthBounds.z) / (depthBounds.w - depthBounds.z), 0.0, 1.0)
     );
-    // R channel encodes normalized terrain elevation -> water depth (-y)
-    float normY = texture2D(depthMaskTex, uv).r;
-    float bedY = mix(-42.0, 22.0, normY);
-    float d = max(0.0, -bedY);
-    // Guarantee deep open sea before bathymetry outer bounds so distant view never shows a corner seam
+    float bedFull = mix(-42.0, 22.0, texture2D(depthMaskTex, uvFull).r);
+    float dFull = max(0.0, -bedFull);
+
+    // High-resolution bathymetry overlay for the east coast, estuary, and offshore islands
+    float inCoastX = smoothstep(coastBounds.x, coastBounds.x + 140.0, xz.x) *
+                     (1.0 - smoothstep(coastBounds.y - 180.0, coastBounds.y, xz.x));
+    float inCoastZ = smoothstep(coastBounds.z, coastBounds.z + 220.0, xz.y) *
+                     (1.0 - smoothstep(coastBounds.w - 220.0, coastBounds.w, xz.y));
+    float coastW = inCoastX * inCoastZ;
+    float d = dFull;
+    if (coastW > 0.001) {
+      vec2 uvCoast = vec2(
+        clamp((xz.x - coastBounds.x) / (coastBounds.y - coastBounds.x), 0.0, 1.0),
+        clamp((xz.y - coastBounds.z) / (coastBounds.w - coastBounds.z), 0.0, 1.0)
+      );
+      float bedCoast = mix(-42.0, 22.0, texture2D(coastDepthTex, uvCoast).r);
+      d = mix(dFull, max(0.0, -bedCoast), coastW);
+    }
+
+    // Guarantee deep open sea beyond bathymetry outer bounds on all 4 sides
     float offShelf = max(
-      smoothstep(2200.0, 3400.0, xz.x),
-      smoothstep(7800.0, 9800.0, abs(xz.y))
+      max(
+        smoothstep(depthBounds.y - 450.0, depthBounds.y, xz.x),
+        smoothstep(depthBounds.x + 450.0, depthBounds.x, xz.x)
+      ),
+      max(
+        smoothstep(depthBounds.w - 500.0, depthBounds.w, xz.y),
+        smoothstep(depthBounds.z + 500.0, depthBounds.z, xz.y)
+      )
     );
     return mix(d, 38.0, offShelf);
   }
@@ -1168,19 +1202,20 @@ const OCEAN_VERTEX_SHADER = `
     float depth = sampleShoreDepth(wp.xz);
     vBathymetryDepth = depth;
 
-    // Keep estuary waves calm inside river mouth without dropping ocean plane
-    float mouthMaskVert = 1.0 - smoothstep(estuaryHalfW * 0.45, estuaryHalfW * 1.35, abs(wp.z - confluenceZ));
-
-    float estuaryMask = smoothstep(confluenceX - 25.0, confluenceX + 360.0, wp.x);
+    // Calm waves strictly inside the east river mouth corridor; full ocean swells 360° around the island
+    float mouthMaskVert = (1.0 - smoothstep(estuaryHalfW * 0.45, estuaryHalfW * 1.35, abs(wp.z - confluenceZ))) *
+                          smoothstep(-700.0, -350.0, wp.x);
+    float inRiverMouth = mouthMaskVert * (1.0 - smoothstep(confluenceX - 25.0, confluenceX + 360.0, wp.x));
     float shallowDamp = smoothstep(0.15, 6.0, depth);
-    float ampScale = estuaryMask * shallowDamp * (0.65 + clamp(windSpeed / 8.0, 0.0, 1.2) * 0.5) * (1.0 - mouthMaskVert * 0.65);
+    float vertexWaveFade = 1.0 - smoothstep(4200.0, 12000.0, length(wp.xz - cameraPosition.xz));
+    float ampScale = shallowDamp * vertexWaveFade * (0.65 + clamp(windSpeed / 8.0, 0.0, 1.2) * 0.5) * (1.0 - inRiverMouth * 0.78);
 
     vec3 disp = vec3(0.0);
     vec3 tangent = vec3(0.0, 0.0, 1.0);
     vec3 binormal = vec3(1.0, 0.0, 0.0);
     float jacobian = 1.0;
 
-    // Vertex shader handles long smooth swells (>= 56m wavelength) -> zero grid aliasing!
+    // Vertex shader handles long smooth swells (>= 54m wavelength) -> zero grid aliasing
     addWave(wp.xz, vec2(-0.92, 0.39), 172.0, 1.55 * ampScale, 0.38, 1.0, disp, tangent, binormal, jacobian);
     addWave(wp.xz, vec2(-0.84, -0.54), 108.0, 0.98 * ampScale, 0.34, 1.04, disp, tangent, binormal, jacobian);
     addWave(wp.xz, vec2(-0.55, 0.83), 72.0, 0.56 * ampScale, 0.30, 1.08, disp, tangent, binormal, jacobian);
@@ -1207,11 +1242,51 @@ const OCEAN_FRAGMENT_SHADER = `
   uniform vec3 sunDir;
   uniform vec3 fogColor;
   uniform float fogDensity;
+  uniform sampler2D depthMaskTex;
+  uniform vec4 depthBounds;
+  uniform sampler2D coastDepthTex;
+  uniform vec4 coastBounds;
 
   varying vec3 vWorldPos;
   varying vec3 vWaveNormal;
   varying float vFoam;
   varying float vBathymetryDepth;
+
+  float sampleShoreDepthFrag(vec2 xz) {
+    vec2 uvFull = vec2(
+      clamp((xz.x - depthBounds.x) / (depthBounds.y - depthBounds.x), 0.0, 1.0),
+      clamp((xz.y - depthBounds.z) / (depthBounds.w - depthBounds.z), 0.0, 1.0)
+    );
+    float bedFull = mix(-42.0, 22.0, texture2D(depthMaskTex, uvFull).r);
+    float dFull = max(0.0, -bedFull);
+
+    float inCoastX = smoothstep(coastBounds.x, coastBounds.x + 140.0, xz.x) *
+                     (1.0 - smoothstep(coastBounds.y - 180.0, coastBounds.y, xz.x));
+    float inCoastZ = smoothstep(coastBounds.z, coastBounds.z + 220.0, xz.y) *
+                     (1.0 - smoothstep(coastBounds.w - 220.0, coastBounds.w, xz.y));
+    float coastW = inCoastX * inCoastZ;
+    float d = dFull;
+    if (coastW > 0.001) {
+      vec2 uvCoast = vec2(
+        clamp((xz.x - coastBounds.x) / (coastBounds.y - coastBounds.x), 0.0, 1.0),
+        clamp((xz.y - coastBounds.z) / (coastBounds.w - coastBounds.z), 0.0, 1.0)
+      );
+      float bedCoast = mix(-42.0, 22.0, texture2D(coastDepthTex, uvCoast).r);
+      d = mix(dFull, max(0.0, -bedCoast), coastW);
+    }
+
+    float offShelf = max(
+      max(
+        smoothstep(depthBounds.y - 450.0, depthBounds.y, xz.x),
+        smoothstep(depthBounds.x + 450.0, depthBounds.x, xz.x)
+      ),
+      max(
+        smoothstep(depthBounds.w - 500.0, depthBounds.w, xz.y),
+        smoothstep(depthBounds.z + 500.0, depthBounds.z, xz.y)
+      )
+    );
+    return mix(d, 38.0, offShelf);
+  }
 
   float hash(vec2 p) {
     return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
@@ -1257,6 +1332,7 @@ const OCEAN_FRAGMENT_SHADER = `
   }
 
   void main() {
+    float shoreDepth = sampleShoreDepthFrag(vWorldPos.xz);
     vec3 V = normalize(cameraPosition - vWorldPos);
     vec3 L = normalize(sunDir);
     float viewDist = length(cameraPosition - vWorldPos);
@@ -1279,7 +1355,7 @@ const OCEAN_FRAGMENT_SHADER = `
     vec3 abyssCol = vec3(0.012, 0.064, 0.112);
     vec3 midCol = vec3(0.022, 0.108, 0.158);
     vec3 shallowCol = vec3(0.036, 0.152, 0.198);
-    float dNorm = smoothstep(0.4, 18.0, vBathymetryDepth);
+    float dNorm = smoothstep(0.4, 18.0, shoreDepth);
     vec3 waterBody = mix(shallowCol, midCol, smoothstep(0.0, 0.45, dNorm));
     waterBody = mix(waterBody, abyssCol, smoothstep(0.35, 1.0, dNorm));
 
@@ -1297,13 +1373,15 @@ const OCEAN_FRAGMENT_SHADER = `
     float foamGrain = noise(vWorldPos.xz * 0.28 - vec2(time * 0.35, 0.0));
     float crestWhitecaps = smoothstep(0.42, 0.86, vFoam + foamGrain * 0.24) * 0.52;
 
-    float surfPhase = vBathymetryDepth * 2.4 + time * 1.9 + foamGrain * 2.0;
+    float surfPhase = shoreDepth * 2.4 + time * 1.9 + foamGrain * 2.0;
     float surfWave = pow(0.5 + 0.5 * sin(surfPhase), 2.0);
-    float mouthMask = 1.0 - smoothstep(estuaryHalfW * 0.4, estuaryHalfW * 1.1, abs(vWorldPos.z - confluenceZ));
+    // Gate river-mouth suppression to the east estuary so west ocean behind the mountains renders 100% intact
+    float mouthMask = (1.0 - smoothstep(estuaryHalfW * 0.4, estuaryHalfW * 1.1, abs(vWorldPos.z - confluenceZ))) *
+                      smoothstep(-700.0, -350.0, vWorldPos.x);
     float surfSuppress = mix(1.0, smoothstep(confluenceX - 20.0, confluenceX + 260.0, vWorldPos.x), mouthMask);
     float shoreSurf =
-      (1.0 - smoothstep(0.18, 3.0, vBathymetryDepth)) *
-      smoothstep(0.02, 0.35, vBathymetryDepth) *
+      (1.0 - smoothstep(0.18, 3.2, shoreDepth)) *
+      smoothstep(0.02, 0.35, shoreDepth) *
       (0.35 + 0.65 * surfWave) *
       surfSuppress;
 
@@ -1311,13 +1389,14 @@ const OCEAN_FRAGMENT_SHADER = `
     color = mix(color, vec3(0.84, 0.91, 0.96), totalFoam);
 
     float fogFactor = 1.0 - exp(-fogDensity * fogDensity * viewDist * viewDist);
-    color = mix(color, fogColor, clamp(fogFactor, 0.0, 1.0));
+    float horizonBlend = smoothstep(16000.0, 25000.0, length(vWorldPos.xz - vec2(-2200.0, 0.0)));
+    color = mix(color, fogColor, clamp(max(fogFactor, horizonBlend * 0.88), 0.0, 1.0));
 
-    // Natural coastline shoreline alpha fade (cleanly vanishes on dry land where vBathymetryDepth <= 0.02)
-    float shoreFade = smoothstep(0.02, 0.35, vBathymetryDepth);
-    // Smooth estuary water handoff inside the river mouth matching river mesh fadeout
+    // Natural 360-degree coastline alpha fade (cleanly vanishes on dry land where shoreDepth <= 0.02)
+    float shoreFade = smoothstep(0.02, 0.35, shoreDepth);
+    // Smooth estuary water handoff inside the east river mouth matching river mesh fadeout
     float estuaryHandoff = mix(1.0, smoothstep(confluenceX - 180.0, confluenceX + 80.0, vWorldPos.x), mouthMask);
-    float finalAlpha = shoreFade * estuaryHandoff * 0.98;
+    float finalAlpha = shoreFade * estuaryHandoff * mix(0.98, 1.0, horizonBlend);
     if (finalAlpha < 0.01) discard;
     gl_FragColor = vec4(color, finalAlpha);
 
@@ -1332,6 +1411,39 @@ export interface SpectralOcean {
   dispose: () => void;
 }
 
+function bakeTerrainDepthTexture(
+  scenario: ScenarioDefinition,
+  res: number,
+  minX: number,
+  maxX: number,
+  minZ: number,
+  maxZ: number
+): THREE.DataTexture {
+  const data = new Uint8Array(res * res * 4);
+  for (let iy = 0; iy < res; iy++) {
+    const z = minZ + (iy / (res - 1)) * (maxZ - minZ);
+    const rowOff = iy * res;
+    for (let ix = 0; ix < res; ix++) {
+      const x = minX + (ix / (res - 1)) * (maxX - minX);
+      const y = sampleMacroTerrainMeshY(x, z, scenario).y;
+      const norm = Math.max(0, Math.min(1, (y + 42) / 64));
+      const byte = Math.round(norm * 255);
+      const idx = (rowOff + ix) * 4;
+      data[idx] = byte;
+      data[idx + 1] = byte;
+      data[idx + 2] = byte;
+      data[idx + 3] = 255;
+    }
+  }
+  const tex = new THREE.DataTexture(data, res, res, THREE.RGBAFormat);
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 export function buildSpectralOceanSystem(
   scenario: ScenarioDefinition,
   sunDir: THREE.Vector3,
@@ -1340,46 +1452,45 @@ export function buildSpectralOceanSystem(
 ): SpectralOcean {
   const confluence = getRiverConfluencePoint(scenario);
 
-  // 1. Bake high-res 512x512 coastal & estuary bathymetry lookup texture covering full +/-10.5km coast
-  const bRes = 512;
-  const minBX = 60;
-  const maxBX = 4200;
+  // 1. Bake dual bathymetry textures directly from the cached macro terrain mesh (exact 1:1 shoreline alignment)
+  const minBX = -9600;
+  const maxBX = 4000;
   const minBZ = -10500;
   const maxBZ = 10500;
-  const data = new Uint8Array(bRes * bRes * 4);
+  const depthMaskTex = bakeTerrainDepthTexture(scenario, 512, minBX, maxBX, minBZ, maxBZ);
 
-  for (let iy = 0; iy < bRes; iy++) {
-    const z = minBZ + (iy / (bRes - 1)) * (maxBZ - minBZ);
-    for (let ix = 0; ix < bRes; ix++) {
-      const x = minBX + (ix / (bRes - 1)) * (maxBX - minBX);
-      const y = macroTerrainHeightAt(x, z, scenario);
-      const norm = Math.max(0, Math.min(1, (y + 42) / 64));
-      const byte = Math.round(norm * 255);
-      const idx = (iy * bRes + ix) * 4;
-      data[idx] = byte;
-      data[idx + 1] = byte;
-      data[idx + 2] = byte;
-      data[idx + 3] = 255;
-    }
-  }
-  const depthMaskTex = new THREE.DataTexture(data, bRes, bRes, THREE.RGBAFormat);
-  depthMaskTex.minFilter = THREE.LinearFilter;
-  depthMaskTex.magFilter = THREE.LinearFilter;
-  depthMaskTex.needsUpdate = true;
+  const minCX = 60;
+  const maxCX = 3200;
+  const minCZ = -2800;
+  const maxCZ = 2800;
+  const coastDepthTex = bakeTerrainDepthTexture(scenario, 512, minCX, maxCX, minCZ, maxCZ);
 
-  // 2. Non-linear ocean grid spanning x in [+160 .. +20000], z in [-16000 .. +16000]
-  const segX = 180;
-  const segZ = 152;
-  const geo = new THREE.PlaneGeometry(2, 2, segX, segZ);
+  // 2. Seamless 360-degree elliptical-grid ocean disc centered at (-2200, 0) reaching horizon (radius 25900m)
+  //    Zero pole singularity, dense rings around the island & offshore islands, zero rectangular cutoffs!
+  const oceanCenterX = -2200;
+  const oceanCenterZ = 0;
+  const oceanRadius = 25900;
+  const seg = 192;
+  const geo = new THREE.PlaneGeometry(2, 2, seg, seg);
   geo.rotateX(-Math.PI / 2);
 
   const pos = geo.attributes.position;
   for (let i = 0; i < pos.count; i++) {
-    const ux = (pos.getX(i) + 1) * 0.5; // [0..1]
-    const uz = pos.getZ(i); // [-1..1]
-    const x = 160 + 19840 * (0.02 * ux + 0.98 * Math.pow(ux, 2.45));
-    const z = signedStretch(uz, 16000, 2.15);
-    pos.setXYZ(i, x, -0.02, z);
+    const u = pos.getX(i); // [-1..1]
+    const v = pos.getZ(i); // [-1..1]
+    // Elliptical grid mapping: maps square cleanly onto unit disc without center pinch
+    const dx = u * Math.sqrt(Math.max(0, 1 - v * v * 0.5));
+    const dz = v * Math.sqrt(Math.max(0, 1 - u * u * 0.5));
+    const r = Math.hypot(dx, dz);
+    if (r > 1e-6) {
+      // Non-linear radial stretch concentrates triangle resolution across the 360° island coast (r ~ 0..9500m)
+      // while extending outer rings cleanly to the sky dome horizon (25900m)
+      const stretchedR = oceanRadius * (0.28 * r + 0.72 * Math.pow(r, 2.15));
+      const scale = stretchedR / r;
+      pos.setXYZ(i, oceanCenterX + dx * scale, -0.02, oceanCenterZ + dz * scale);
+    } else {
+      pos.setXYZ(i, oceanCenterX, -0.02, oceanCenterZ);
+    }
   }
   geo.computeVertexNormals();
   geo.computeBoundingSphere();
@@ -1401,6 +1512,8 @@ export function buildSpectralOceanSystem(
       fogDensity: { value: fogDensity },
       depthMaskTex: { value: depthMaskTex },
       depthBounds: { value: new THREE.Vector4(minBX, maxBX, minBZ, maxBZ) },
+      coastDepthTex: { value: coastDepthTex },
+      coastBounds: { value: new THREE.Vector4(minCX, maxCX, minCZ, maxCZ) },
     },
   });
 
@@ -1420,6 +1533,7 @@ export function buildSpectralOceanSystem(
       geo.dispose();
       mat.dispose();
       depthMaskTex.dispose();
+      coastDepthTex.dispose();
     },
   };
 }

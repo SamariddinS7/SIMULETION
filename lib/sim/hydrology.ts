@@ -535,6 +535,37 @@ export function macroCoastlineX(
   return Math.max(420, raw);
 }
 
+// Organic island perimeter normalized radius (0 at core center, ~1.0 at natural shoreline, >1.0 open ocean).
+// Encloses the twin alpine massifs, 3 tributaries, glacial lake, dam, valley towns, wetland, and east beaches.
+export function macroIslandNormalizedDist(
+  x: number,
+  z: number,
+  scenarioId: ScenarioDefinition['id']
+): number {
+  const seedShift =
+    scenarioId === 'mountain_flash'
+      ? 0.4
+      : scenarioId === 'urban_flood'
+        ? 1.1
+        : scenarioId === 'coastal_island_surge'
+          ? 2.0
+          : 0;
+  const cx = -3600;
+  const cz = scenarioShiftZ(scenarioId) * 0.5;
+  const dx = x - cx;
+  const dz = z - cz;
+  // Slightly wider eastward (+X) so east coastline, estuary, and coastal resort remain governed by macroCoastlineX
+  const rx = dx >= 0 ? 6000 : 4800;
+  const rz = 5100;
+  const angle = Math.atan2(dz, dx);
+  const coastWarp =
+    1.0 +
+    0.055 * Math.sin(angle * 3.0 + 0.5 + seedShift) +
+    0.036 * Math.cos(angle * 5.0 - 0.9 + seedShift * 0.7) +
+    0.02 * Math.sin(angle * 7.0 + 1.4 - seedShift * 0.4);
+  return Math.hypot(dx / (rx * coastWarp), dz / (rz * coastWarp));
+}
+
 export interface RiverConfluencePoint {
   x: number;
   z: number;
@@ -632,6 +663,13 @@ export function sampleHydrologyWaterAt(
       return { kind: null, surfaceY: 0 };
     }
     return { kind: 'ocean', surfaceY: 0 };
+  }
+
+  // Surrounding 360-degree ocean beyond the organic island perimeter
+  if (macroIslandNormalizedDist(x, z, scenario.id) >= 0.88) {
+    if (macroTerrainHeightAt(x, z, scenario) < 0.05) {
+      return { kind: 'ocean', surfaceY: 0 };
+    }
   }
 
   return { kind: null, surfaceY: 0 };
@@ -936,6 +974,14 @@ export function macroTerrainHeightAt(
   landY = landY * (1 - coastLandBlend) + (lowMeadow * 0.25 + coastalDune) * coastLandBlend;
 
   let macroY = landY * (1 - coastalDrop) + shelfDepth * coastalDrop;
+
+  // 4.5) Sculpt organic 360-degree island perimeter so outer rectangular terrain flanks sink naturally into open ocean
+  const islandNormR = macroIslandNormalizedDist(x, z, scenario.id);
+  const islandOuterDrop = smoothstep(0.90, 1.10, islandNormR);
+  if (islandOuterDrop > 0) {
+    const islandShelfY = -4.2 - 34 * smoothstep(0.98, 1.22, islandNormR) - 3.2 * ridged;
+    macroY = macroY * (1 - islandOuterDrop) + Math.min(macroY, islandShelfY) * islandOuterDrop;
+  }
 
   // 5) Offshore Coastal Islands rising out of the ocean continental shelf
   if (x > 960 && x < 2350) {
