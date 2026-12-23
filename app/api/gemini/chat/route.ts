@@ -1,6 +1,7 @@
 import { FunctionDeclaration, Type } from '@google/genai';
 import { NextRequest, NextResponse } from 'next/server';
 import { extractApiErrorMessage, getGeminiClient } from '@/lib/gemini';
+import { guardApiRequest, readJsonBodyWithLimit } from '@/lib/apiGuard';
 import {
   AiPlacementAction,
   LibraryModelMeta,
@@ -112,24 +113,71 @@ const focusCameraDeclaration: FunctionDeclaration = {
 };
 
 export async function POST(req: NextRequest) {
+  const guardRes = guardApiRequest(req, {
+    routeKey: 'gemini-chat',
+    maxRequests: 25,
+    windowMs: 60_000,
+  });
+  if (guardRes) return guardRes;
+
+  const bodyRes = await readJsonBodyWithLimit<Record<string, unknown>>(req, 64 * 1024);
+  if (!bodyRes.ok) return bodyRes.response;
+
   try {
-    const body = await req.json();
+    const body = bodyRes.data;
     const message = typeof body.message === 'string' ? body.message.trim() : '';
-    const history: ChatHistoryMessage[] = Array.isArray(body.history) ? body.history : [];
-    const libraryModels: LibraryModelMeta[] = Array.isArray(body.libraryModels)
-      ? body.libraryModels
-      : [];
-    const placedModels: PlacedModelInstance[] = Array.isArray(body.placedModels)
-      ? body.placedModels
-      : [];
-    const scenarioId: ScenarioId =
-      typeof body.scenarioId === 'string' && body.scenarioId in SCENARIOS
-        ? (body.scenarioId as ScenarioId)
-        : 'river_flood';
 
     if (!message) {
       return NextResponse.json({ error: 'Xabar matni bo‘sh.' }, { status: 400 });
     }
+
+    if (body.history !== undefined && !Array.isArray(body.history)) {
+      return NextResponse.json({ error: 'Invalid history payload.' }, { status: 400 });
+    }
+    const rawHistory = (body.history as unknown[]) ?? [];
+    const history: ChatHistoryMessage[] = [];
+    for (const h of rawHistory) {
+      if (!h || typeof h !== 'object' || Array.isArray(h)) {
+        return NextResponse.json({ error: 'Invalid history item format.' }, { status: 400 });
+      }
+      const item = h as Record<string, unknown>;
+      if (item.role !== 'user' && item.role !== 'assistant') {
+        return NextResponse.json({ error: 'Invalid history item role.' }, { status: 400 });
+      }
+      if (typeof item.text !== 'string') {
+        return NextResponse.json({ error: 'Invalid history item text.' }, { status: 400 });
+      }
+      history.push({ role: item.role, text: item.text });
+    }
+
+    if (body.libraryModels !== undefined && !Array.isArray(body.libraryModels)) {
+      return NextResponse.json({ error: 'Invalid libraryModels payload.' }, { status: 400 });
+    }
+    const rawLibraryModels = (body.libraryModels as unknown[]) ?? [];
+    const libraryModels: LibraryModelMeta[] = [];
+    for (const m of rawLibraryModels) {
+      if (!m || typeof m !== 'object' || Array.isArray(m)) {
+        return NextResponse.json({ error: 'Invalid library model format.' }, { status: 400 });
+      }
+      libraryModels.push(m as LibraryModelMeta);
+    }
+
+    if (body.placedModels !== undefined && !Array.isArray(body.placedModels)) {
+      return NextResponse.json({ error: 'Invalid placedModels payload.' }, { status: 400 });
+    }
+    const rawPlacedModels = (body.placedModels as unknown[]) ?? [];
+    const placedModels: PlacedModelInstance[] = [];
+    for (const p of rawPlacedModels) {
+      if (!p || typeof p !== 'object' || Array.isArray(p)) {
+        return NextResponse.json({ error: 'Invalid placed model format.' }, { status: 400 });
+      }
+      placedModels.push(p as PlacedModelInstance);
+    }
+
+    const scenarioId: ScenarioId =
+      typeof body.scenarioId === 'string' && Object.hasOwn(SCENARIOS, body.scenarioId)
+        ? (body.scenarioId as ScenarioId)
+        : 'river_flood';
 
     const scenario = SCENARIOS[scenarioId];
     const ai = getGeminiClient();
@@ -372,7 +420,12 @@ export async function POST(req: NextRequest) {
       actions,
     });
   } catch (err) {
+    console.error('[Gemini Chat Error]', err);
     const { status, message } = extractApiErrorMessage(err);
-    return NextResponse.json({ error: message }, { status });
+    const sanitizedStatus = status >= 400 && status < 600 ? status : 500;
+    return NextResponse.json(
+      { error: sanitizedStatus === 500 ? 'Ichki server xatoligi yuz berdi.' : message },
+      { status: sanitizedStatus }
+    );
   }
 }

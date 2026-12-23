@@ -1,13 +1,24 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { extractApiErrorMessage, getGeminiClient } from '@/lib/gemini';
+import { guardApiRequest, readJsonBodyWithLimit } from '@/lib/apiGuard';
 
 export async function POST(req: NextRequest) {
+  const guardRes = guardApiRequest(req, {
+    routeKey: 'gemini-grounding',
+    maxRequests: 30,
+    windowMs: 60_000,
+  });
+  if (guardRes) return guardRes;
+
+  const bodyRes = await readJsonBodyWithLimit<Record<string, unknown>>(req, 64 * 1024);
+  if (!bodyRes.ok) return bodyRes.response;
+
   try {
-    const body = await req.json();
+    const body = bodyRes.data;
     const query = typeof body.query === 'string' ? body.query.trim() : '';
     const mode = body.mode === 'maps' ? 'maps' : 'search';
-    const lat = typeof body.lat === 'number' ? body.lat : 39.6542;
-    const lng = typeof body.lng === 'number' ? body.lng : 66.9597;
+    const lat = typeof body.lat === 'number' && Number.isFinite(body.lat) ? body.lat : 39.6542;
+    const lng = typeof body.lng === 'number' && Number.isFinite(body.lng) ? body.lng : 66.9597;
 
     if (!query) {
       return NextResponse.json(
@@ -75,7 +86,12 @@ export async function POST(req: NextRequest) {
       links,
     });
   } catch (err) {
+    console.error('[Gemini Grounding Error]', err);
     const { status, message } = extractApiErrorMessage(err);
-    return NextResponse.json({ error: message }, { status });
+    const sanitizedStatus = status >= 400 && status < 600 ? status : 500;
+    return NextResponse.json(
+      { error: sanitizedStatus === 500 ? 'Ichki server xatoligi yuz berdi.' : message },
+      { status: sanitizedStatus }
+    );
   }
 }

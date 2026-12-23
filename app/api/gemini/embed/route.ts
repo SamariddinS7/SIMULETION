@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { extractApiErrorMessage, getGeminiClient } from '@/lib/gemini';
+import { guardApiRequest, readJsonBodyWithLimit } from '@/lib/apiGuard';
 import {
   cosineSimilarity,
   PROTOCOL_CORPUS,
@@ -8,8 +9,18 @@ import {
 let cachedCorpusEmbeddings: number[][] | null = null;
 
 export async function POST(req: NextRequest) {
+  const guardRes = guardApiRequest(req, {
+    routeKey: 'gemini-embed',
+    maxRequests: 40,
+    windowMs: 60_000,
+  });
+  if (guardRes) return guardRes;
+
+  const bodyRes = await readJsonBodyWithLimit<Record<string, unknown>>(req, 128 * 1024);
+  if (!bodyRes.ok) return bodyRes.response;
+
   try {
-    const body = await req.json();
+    const body = bodyRes.data;
     const query = typeof body.query === 'string' ? body.query.trim() : '';
     const imageBase64 =
       typeof body.imageBase64 === 'string' ? body.imageBase64 : null;
@@ -79,7 +90,12 @@ export async function POST(req: NextRequest) {
       matches: ranked,
     });
   } catch (err) {
+    console.error('[Gemini Embed Error]', err);
     const { status, message } = extractApiErrorMessage(err);
-    return NextResponse.json({ error: message }, { status });
+    const sanitizedStatus = status >= 400 && status < 600 ? status : 500;
+    return NextResponse.json(
+      { error: sanitizedStatus === 500 ? 'Ichki server xatoligi yuz berdi.' : message },
+      { status: sanitizedStatus }
+    );
   }
 }

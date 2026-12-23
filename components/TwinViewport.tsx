@@ -791,9 +791,13 @@ export default function TwinViewport({
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = !isSoftwareGl;
     controls.dampingFactor = 0.06;
-    controls.maxPolarAngle = Math.PI * 0.488;
-    controls.minDistance = 8;
-    controls.maxDistance = 16000;
+    controls.maxPolarAngle = Math.PI * 0.96;
+    controls.minDistance = 4;
+    controls.maxDistance = 20000;
+    controls.enablePan = true;
+    controls.panSpeed = 1.2;
+    controls.rotateSpeed = 1.0;
+    controls.enableZoom = false; // Custom zoom towards mouse cursor (registered after scene meshes)
 
     if (mountScenario.id === 'coastal_island_surge') {
       camera.position.set(530, 52, 165);
@@ -1213,6 +1217,140 @@ export default function TwinViewport({
     renderer.domElement.addEventListener('pointerdown', onPointerRipple);
     renderer.domElement.addEventListener('pointermove', onPointerRipple);
     renderer.domElement.addEventListener('pointerup', onPointerRoadPick);
+
+    const onCanvasDblClick = (e: MouseEvent) => {
+      const rect = renderer.domElement.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      _pointerNdc.set(
+        ((e.clientX - rect.left) / rect.width) * 2 - 1,
+        -((e.clientY - rect.top) / rect.height) * 2 + 1
+      );
+      _raycaster.setFromCamera(_pointerNdc, camera);
+      const hits = _raycaster.intersectObjects([terrainMesh, ...roadPickTargets], true);
+      if (hits.length > 0) {
+        const pt = hits[0].point;
+        controls.target.copy(pt);
+        transitionActiveRef.current = false;
+      }
+    };
+    renderer.domElement.addEventListener('dblclick', onCanvasDblClick);
+
+    const zoomPickDirectTargets: THREE.Object3D[] = [
+      terrainMesh,
+      waterMesh,
+      oceanSystem.mesh,
+      watershedWater.mesh,
+      ...urbanAndCoastSystem.pickableRoadMeshes,
+    ];
+    const zoomPickRecursiveTargets: THREE.Object3D[] = [
+      damSystem.group,
+      voxelCaveSystem.group,
+      rescueStation,
+      placedModelsGroup,
+    ];
+    const _zoomUpAxis = new THREE.Vector3(0, 1, 0);
+    const _zoomFallbackPlane = new THREE.Plane();
+    const _zoomHit = new THREE.Vector3();
+    const _zoomCamToHit = new THREE.Vector3();
+    const _zoomTargetToHit = new THREE.Vector3();
+    const _zoomPlanePt = new THREE.Vector3();
+
+    const isVisibleInHierarchy = (obj: THREE.Object3D): boolean => {
+      let cur: THREE.Object3D | null = obj;
+      while (cur) {
+        if (!cur.visible) return false;
+        cur = cur.parent;
+      }
+      return true;
+    };
+
+    const onWheel = (e: WheelEvent) => {
+      if (Math.abs(e.deltaY) < 0.01) return;
+      e.preventDefault();
+
+      const rect = renderer.domElement.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+
+      const curDist = camera.position.distanceTo(controls.target);
+      if (curDist <= 1e-4) return;
+
+      // Normalize wheel delta across mouse wheels (px/lines/pages) and trackpads
+      let normDelta = e.deltaY;
+      if (e.deltaMode === 1) normDelta *= 16;
+      else if (e.deltaMode === 2) normDelta *= 400;
+      normDelta = Math.max(-240, Math.min(240, normDelta));
+
+      const rawFactor = Math.exp(normDelta * 0.0016);
+      const minFactor = controls.minDistance / curDist;
+      const maxFactor = controls.maxDistance / curDist;
+      const zoomFactor = Math.max(minFactor, Math.min(maxFactor, rawFactor));
+      if (Math.abs(zoomFactor - 1) < 1e-4) return;
+
+      _pointerNdc.set(
+        ((e.clientX - rect.left) / rect.width) * 2 - 1,
+        -((e.clientY - rect.top) / rect.height) * 2 + 1
+      );
+      _raycaster.setFromCamera(_pointerNdc, camera);
+
+      let bestDist = Infinity;
+      let hasHit = false;
+
+      const directHits = _raycaster.intersectObjects(zoomPickDirectTargets, false);
+      for (let i = 0; i < directHits.length; i++) {
+        const hit = directHits[i];
+        if (hit.distance >= 1.5 && hit.distance < bestDist && isVisibleInHierarchy(hit.object)) {
+          bestDist = hit.distance;
+          _zoomHit.copy(hit.point);
+          hasHit = true;
+          break; // intersectObjects returns hits sorted closest-first
+        }
+      }
+
+      const recHits = _raycaster.intersectObjects(zoomPickRecursiveTargets, true);
+      for (let i = 0; i < recHits.length; i++) {
+        const hit = recHits[i];
+        if (hit.distance >= 1.5 && hit.distance < bestDist && isVisibleInHierarchy(hit.object)) {
+          bestDist = hit.distance;
+          _zoomHit.copy(hit.point);
+          hasHit = true;
+          break;
+        }
+      }
+
+      if (!hasHit) {
+        _zoomFallbackPlane.setFromNormalAndCoplanarPoint(_zoomUpAxis, controls.target);
+        const maxFallbackDist = Math.max(curDist * 3.5, 4000);
+        if (
+          _raycaster.ray.intersectPlane(_zoomFallbackPlane, _zoomPlanePt) &&
+          _zoomPlanePt.distanceTo(camera.position) <= maxFallbackDist
+        ) {
+          _zoomHit.copy(_zoomPlanePt);
+        } else {
+          _zoomHit.copy(controls.target);
+        }
+      }
+
+      _zoomCamToHit.subVectors(camera.position, _zoomHit).multiplyScalar(zoomFactor);
+      _zoomTargetToHit.subVectors(controls.target, _zoomHit).multiplyScalar(zoomFactor);
+
+      camera.position.copy(_zoomHit).add(_zoomCamToHit);
+      controls.target.copy(_zoomHit).add(_zoomTargetToHit);
+      transitionActiveRef.current = false;
+      controls.update();
+    };
+    renderer.domElement.addEventListener('wheel', onWheel, { passive: false });
+
+    const keysPressed = new Set<string>();
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement)?.tagName?.toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+      keysPressed.add(e.key.toLowerCase());
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      keysPressed.delete(e.key.toLowerCase());
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
 
     // Dynamic obstacle registry (supports live obstacle count 0..12, drifting tree trunks, & landslide deposits)
     const obstacleGroup = new THREE.Group();
@@ -2491,6 +2629,34 @@ export default function TwinViewport({
         }
       }
 
+      if (keysPressed.size > 0) {
+        const panSpd = 4.2;
+        const forward = new THREE.Vector3();
+        camera.getWorldDirection(forward);
+        forward.y = 0;
+        forward.normalize();
+        const right = new THREE.Vector3();
+        right.crossVectors(forward, camera.up).normalize();
+
+        if (keysPressed.has('w') || keysPressed.has('arrowup')) {
+          controls.target.addScaledVector(forward, panSpd);
+          camera.position.addScaledVector(forward, panSpd);
+        }
+        if (keysPressed.has('s') || keysPressed.has('arrowdown')) {
+          controls.target.addScaledVector(forward, -panSpd);
+          camera.position.addScaledVector(forward, -panSpd);
+        }
+        if (keysPressed.has('a') || keysPressed.has('arrowleft')) {
+          controls.target.addScaledVector(right, -panSpd);
+          camera.position.addScaledVector(right, -panSpd);
+        }
+        if (keysPressed.has('d') || keysPressed.has('arrowright')) {
+          controls.target.addScaledVector(right, panSpd);
+          camera.position.addScaledVector(right, panSpd);
+        }
+        transitionActiveRef.current = false;
+      }
+
       controls.update();
       const windAngleRad =
         mountScenario.id === 'mountain_flash'
@@ -2727,8 +2893,12 @@ export default function TwinViewport({
       renderer.domElement.removeEventListener('pointerdown', onPointerRipple);
       renderer.domElement.removeEventListener('pointermove', onPointerRipple);
       renderer.domElement.removeEventListener('pointerup', onPointerRoadPick);
+      renderer.domElement.removeEventListener('dblclick', onCanvasDblClick);
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
       controls.removeEventListener('start', onControlStart);
       window.removeEventListener('resize', onResize);
+      renderer.domElement.removeEventListener('wheel', onWheel);
       controls.dispose();
       skyDome.dispose();
       rainSystem.dispose();

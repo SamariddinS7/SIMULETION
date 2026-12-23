@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { extractApiErrorMessage, getGeminiClient } from '@/lib/gemini';
+import { guardApiRequest, readJsonBodyWithLimit } from '@/lib/apiGuard';
 
 function extractStepsSummary(interaction: {
   steps?: Array<{
@@ -32,8 +33,18 @@ function extractStepsSummary(interaction: {
 }
 
 export async function POST(req: NextRequest) {
+  const guardRes = guardApiRequest(req, {
+    routeKey: 'gemini-deep-research-post',
+    maxRequests: 10,
+    windowMs: 60_000,
+  });
+  if (guardRes) return guardRes;
+
+  const bodyRes = await readJsonBodyWithLimit<Record<string, unknown>>(req, 64 * 1024);
+  if (!bodyRes.ok) return bodyRes.response;
+
   try {
-    const body = await req.json();
+    const body = bodyRes.data;
     const query = typeof body.query === 'string' ? body.query.trim() : '';
     if (!query) {
       return NextResponse.json(
@@ -58,15 +69,27 @@ export async function POST(req: NextRequest) {
       status: interaction.status,
     });
   } catch (err) {
+    console.error('[Gemini Deep-Research POST Error]', err);
     const { status, message } = extractApiErrorMessage(err);
-    return NextResponse.json({ error: message }, { status });
+    const sanitizedStatus = status >= 400 && status < 600 ? status : 500;
+    return NextResponse.json(
+      { error: sanitizedStatus === 500 ? 'Ichki server xatoligi yuz berdi.' : message },
+      { status: sanitizedStatus }
+    );
   }
 }
 
 export async function GET(req: NextRequest) {
+  const guardRes = guardApiRequest(req, {
+    routeKey: 'gemini-deep-research-get',
+    maxRequests: 30,
+    windowMs: 60_000,
+  });
+  if (guardRes) return guardRes;
+
   try {
     const id = req.nextUrl.searchParams.get('id');
-    if (!id) {
+    if (!id || typeof id !== 'string' || id.trim().length === 0) {
       return NextResponse.json(
         { error: 'Missing interaction id.' },
         { status: 400 }
@@ -74,7 +97,7 @@ export async function GET(req: NextRequest) {
     }
 
     const ai = getGeminiClient();
-    const result = await ai.interactions.get(id);
+    const result = await ai.interactions.get(id.trim());
     const extracted = extractStepsSummary(
       result as unknown as Parameters<typeof extractStepsSummary>[0]
     );
@@ -87,7 +110,12 @@ export async function GET(req: NextRequest) {
       searchCount: extracted.searchCount,
     });
   } catch (err) {
+    console.error('[Gemini Deep-Research GET Error]', err);
     const { status, message } = extractApiErrorMessage(err);
-    return NextResponse.json({ error: message }, { status });
+    const sanitizedStatus = status >= 400 && status < 600 ? status : 500;
+    return NextResponse.json(
+      { error: sanitizedStatus === 500 ? 'Ichki server xatoligi yuz berdi.' : message },
+      { status: sanitizedStatus }
+    );
   }
 }

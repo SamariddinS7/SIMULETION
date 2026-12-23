@@ -238,6 +238,7 @@ export default function DamSimulationViewport({
     controls.maxPolarAngle = Math.PI * 0.54;
     controls.minDistance = 8;
     controls.maxDistance = 1200;
+    controls.enableZoom = false; // Custom zoom towards mouse cursor (registered after scene meshes)
 
     const desiredCamPos = new THREE.Vector3(...initPreset.pos);
     const desiredCamTarget = new THREE.Vector3(...initPreset.target);
@@ -499,6 +500,85 @@ export default function DamSimulationViewport({
       }
     };
     renderer.domElement.addEventListener('pointerdown', onPointerDown);
+
+    const zoomPickTargets: THREE.Object3D[] = [terrainSys.mesh, damSys.group, waterSurface.group];
+    const zoomUpAxis = new THREE.Vector3(0, 1, 0);
+    const zoomFallbackPlane = new THREE.Plane();
+    const zoomHit = new THREE.Vector3();
+    const zoomCamToHit = new THREE.Vector3();
+    const zoomTargetToHit = new THREE.Vector3();
+    const zoomPlanePt = new THREE.Vector3();
+
+    const isVisibleInHierarchy = (obj: THREE.Object3D): boolean => {
+      let cur: THREE.Object3D | null = obj;
+      while (cur) {
+        if (!cur.visible) return false;
+        cur = cur.parent;
+      }
+      return true;
+    };
+
+    const onWheel = (e: WheelEvent) => {
+      if (Math.abs(e.deltaY) < 0.01) return;
+      e.preventDefault();
+
+      const rect = renderer.domElement.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+
+      const curDist = camera.position.distanceTo(controls.target);
+      if (curDist <= 1e-4) return;
+
+      // Normalize wheel delta across mouse wheels (px/lines/pages) and trackpads
+      let normDelta = e.deltaY;
+      if (e.deltaMode === 1) normDelta *= 16;
+      else if (e.deltaMode === 2) normDelta *= 400;
+      normDelta = Math.max(-240, Math.min(240, normDelta));
+
+      const rawFactor = Math.exp(normDelta * 0.0016);
+      const minFactor = controls.minDistance / curDist;
+      const maxFactor = controls.maxDistance / curDist;
+      const zoomFactor = Math.max(minFactor, Math.min(maxFactor, rawFactor));
+      if (Math.abs(zoomFactor - 1) < 1e-4) return;
+
+      pointerNdc.set(
+        ((e.clientX - rect.left) / rect.width) * 2 - 1,
+        -((e.clientY - rect.top) / rect.height) * 2 + 1
+      );
+      raycaster.setFromCamera(pointerNdc, camera);
+
+      const intersects = raycaster.intersectObjects(zoomPickTargets, true);
+      let hasHit = false;
+      for (let i = 0; i < intersects.length; i++) {
+        const hit = intersects[i];
+        if (hit.distance >= 0.5 && isVisibleInHierarchy(hit.object)) {
+          zoomHit.copy(hit.point);
+          hasHit = true;
+          break;
+        }
+      }
+
+      if (!hasHit) {
+        zoomFallbackPlane.setFromNormalAndCoplanarPoint(zoomUpAxis, controls.target);
+        const maxFallbackDist = Math.max(curDist * 3.5, 1600);
+        if (
+          raycaster.ray.intersectPlane(zoomFallbackPlane, zoomPlanePt) &&
+          zoomPlanePt.distanceTo(camera.position) <= maxFallbackDist
+        ) {
+          zoomHit.copy(zoomPlanePt);
+        } else {
+          zoomHit.copy(controls.target);
+        }
+      }
+
+      zoomCamToHit.subVectors(camera.position, zoomHit).multiplyScalar(zoomFactor);
+      zoomTargetToHit.subVectors(controls.target, zoomHit).multiplyScalar(zoomFactor);
+
+      camera.position.copy(zoomHit).add(zoomCamToHit);
+      controls.target.copy(zoomHit).add(zoomTargetToHit);
+      cameraTransitioning = false;
+      controls.update();
+    };
+    renderer.domElement.addEventListener('wheel', onWheel, { passive: false });
 
     let lastCamPreset = activeCameraRef.current;
     let lastEnginePref = sim0.config.enginePreference;
@@ -877,6 +957,7 @@ export default function DamSimulationViewport({
       detachContextHandlers();
       window.removeEventListener('resize', onResize);
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
+      renderer.domElement.removeEventListener('wheel', onWheel);
       cancelAnimationFrame(frameId);
       clearTimeout(frameId);
 

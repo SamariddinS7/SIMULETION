@@ -289,10 +289,11 @@ export function buildMacroTerrainMesh(
           diffuseColor.rgb = mix(diffuseColor.rgb, turfColor, clamp(turfMask * 0.96, 0.0, 0.98));
         }
 
-        // 3. Sandy Coastal Shoreline around bays and estuary
-        if (coastSandZone > 0.01 && alt > -0.35) {
+        // 3. Sandy Coastal Shoreline around bays and estuary (extends into shallow water seabed)
+        if (coastSandZone > 0.01 && alt > -3.8) {
           vec3 warmSand = mix(vec3(0.19, 0.155, 0.112), vec3(0.27, 0.225, 0.162), fbmDetail);
-          diffuseColor.rgb = mix(diffuseColor.rgb, warmSand, coastSandZone * 0.92);
+          float depthTaper = alt < -0.2 ? smoothstep(-3.8, -0.2, alt) : 1.0;
+          diffuseColor.rgb = mix(diffuseColor.rgb, warmSand, coastSandZone * 0.92 * depthTaper);
         }
 
         // 4. Crisp Pure White Alpine Snowfields & Hanging Cirque Glaciers (>1,700m)
@@ -486,8 +487,8 @@ const WATERSHED_WATER_FRAGMENT_SHADER = `
     float spec = pow(max(0.0, dot(R, L)), 220.0) * 1.25 + pow(max(0.0, dot(R, L)), 40.0) * 0.12;
     vec3 col = mix(baseWater, skyRefl, fresnel * 0.60) + vec3(1.0, 0.95, 0.85) * spec;
 
-    // Fine lacy turbulent whitewater foam (no harsh stretched bars or polka-dots)
-    float rapidFade = kind > 1.5 ? (1.0 - smoothstep(-340.0, -190.0, vWorldPos.x)) : 1.0;
+    // Fine lacy turbulent whitewater foam (confined to steep gorge x < -520m)
+    float rapidFade = kind > 1.5 ? (1.0 - smoothstep(-680.0, -520.0, vWorldPos.x)) : 1.0;
     float turbField = nWaveA * 0.45 + nWaveB * 0.35 + nDetail * 0.20;
     float boilStrength = kind > 0.5 ? smoothstep(0.56, 0.86, turbField + flowSlope * 0.14) : 0.0;
     float rapidFoam = boilStrength * (0.14 + flowSlope * 0.26) * rapidFade;
@@ -498,8 +499,8 @@ const WATERSHED_WATER_FRAGMENT_SHADER = `
     float fogFactor = 1.0 - exp(-fogDensity * fogDensity * viewDist * viewDist);
     col = mix(col, fogColor, clamp(fogFactor, 0.0, 1.0));
 
-    // Seamless crossfade into main SAR river mesh across [-215 .. -160]
-    float lowerJoinFade = kind > 1.5 ? smoothstep(-160.0, -215.0, vWorldPos.x) : 1.0;
+    // Seamless crossfade into main SAR river mesh across [-520 .. -480]
+    float lowerJoinFade = kind > 1.5 ? smoothstep(-480.0, -520.0, vWorldPos.x) : 1.0;
     float edgeAlpha = kind < 0.5 ? smoothstep(0.0, 0.06, centerDist) : smoothstep(0.0, 0.10, centerDist);
     float alpha = edgeAlpha * lowerJoinFade * 0.97;
     if (alpha < 0.01) discard;
@@ -778,13 +779,21 @@ export function buildWatershedLakeAndStreamsSystem(
   const upperSteps = 68;
   for (let i = 0; i <= upperSteps; i++) {
     const t = i / upperSteps;
-    const x = poolJoinX + t * (-160 - poolJoinX);
+    const x = poolJoinX + t * (-480 - poolJoinX);
     const z = macroRiverCenterZ(x, scenario.id);
     const y = upperRiverSurfaceY(x);
     const hw = macroRiverHalfWidth(x, scenario);
     const yNext = upperRiverSurfaceY(x + 25);
-    const slope = Math.min(1.15, Math.max(0.20, ((y - yNext) / 25) * 4.5));
-    upperPts.push({ x, y: y + 0.15, z, hw, slope, edgeFade: 1.0 });
+    const slope = Math.min(1.15, Math.max(0.12, ((y - yNext) / 25) * 4.5));
+    const endTaper = t > 0.82 ? Math.max(0, 1 - (t - 0.82) / 0.18) : 1.0;
+    upperPts.push({
+      x,
+      y: y + 0.14 * endTaper,
+      z,
+      hw,
+      slope,
+      edgeFade: endTaper,
+    });
   }
   addRibbon(upperPts, 2, 2.0);
 
@@ -868,7 +877,7 @@ export function buildWatershedLakeAndStreamsSystem(
     }
     for (let i = 0; i <= upperSteps; i++) {
       const t = i / upperSteps;
-      const x = poolJoinX + t * (-160 - poolJoinX);
+      const x = poolJoinX + t * (-480 - poolJoinX);
       const z = macroRiverCenterZ(x, scenario.id);
       cumDist += Math.hypot(x - prevX, z - prevZ);
       prevX = x;
@@ -923,11 +932,11 @@ export function buildMacroRiverGeometry(): THREE.BufferGeometry {
   for (let i = 0; i < pos.count; i++) {
     const ux = pos.getX(i); // [-1..1]
     const uz = pos.getZ(i); // [-1..1]
-    // Asymmetric stretch: connects seamlessly to Upper Gorge River at -215m and spans estuary past +1120m
+    // Asymmetric stretch: connects seamlessly to Upper Gorge River at -520m and spans estuary past +1120m
     let x: number;
     if (ux < 0) {
       const a = Math.abs(ux);
-      x = -215 * (0.28 * a + 0.72 * Math.pow(a, 1.45));
+      x = -520 * (0.28 * a + 0.72 * Math.pow(a, 1.45));
     } else {
       x = 1120 * (0.065 * ux + 0.935 * Math.pow(ux, 1.8));
     }
@@ -1159,14 +1168,12 @@ const OCEAN_VERTEX_SHADER = `
     float depth = sampleShoreDepth(wp.xz);
     vBathymetryDepth = depth;
 
-    // Keep estuary calm and drop ocean vertices well beneath river water mesh inside overlap zone to eliminate Z-fighting
-    float mouthMaskVert = 1.0 - smoothstep(estuaryHalfW * 0.42, estuaryHalfW * 1.25, abs(wp.z - confluenceZ));
-    float riverOverlapSubmerge = mouthMaskVert * (1.0 - smoothstep(confluenceX - 50.0, confluenceX + 160.0, wp.x));
-    wp.y -= 0.75 * riverOverlapSubmerge;
+    // Keep estuary waves calm inside river mouth without dropping ocean plane
+    float mouthMaskVert = 1.0 - smoothstep(estuaryHalfW * 0.45, estuaryHalfW * 1.35, abs(wp.z - confluenceZ));
 
     float estuaryMask = smoothstep(confluenceX - 25.0, confluenceX + 360.0, wp.x);
     float shallowDamp = smoothstep(0.15, 6.0, depth);
-    float ampScale = estuaryMask * shallowDamp * (0.65 + clamp(windSpeed / 8.0, 0.0, 1.2) * 0.5);
+    float ampScale = estuaryMask * shallowDamp * (0.65 + clamp(windSpeed / 8.0, 0.0, 1.2) * 0.5) * (1.0 - mouthMaskVert * 0.65);
 
     vec3 disp = vec3(0.0);
     vec3 tangent = vec3(0.0, 0.0, 1.0);
@@ -1306,14 +1313,11 @@ const OCEAN_FRAGMENT_SHADER = `
     float fogFactor = 1.0 - exp(-fogDensity * fogDensity * viewDist * viewDist);
     color = mix(color, fogColor, clamp(fogFactor, 0.0, 1.0));
 
-    // Seamless crossfade at estuary confluence matching river shader fadeout
-    float riverMergeAlpha = mix(
-      smoothstep(240.0, 360.0, vWorldPos.x),
-      smoothstep(confluenceX - 280.0, confluenceX + 40.0, vWorldPos.x),
-      mouthMask
-    );
-    float shoreFade = smoothstep(0.0, 0.25, vBathymetryDepth + 0.08);
-    float finalAlpha = riverMergeAlpha * shoreFade * 0.98;
+    // Natural coastline shoreline alpha fade (cleanly vanishes on dry land where vBathymetryDepth <= 0.02)
+    float shoreFade = smoothstep(0.02, 0.35, vBathymetryDepth);
+    // Smooth estuary water handoff inside the river mouth matching river mesh fadeout
+    float estuaryHandoff = mix(1.0, smoothstep(confluenceX - 180.0, confluenceX + 80.0, vWorldPos.x), mouthMask);
+    float finalAlpha = shoreFade * estuaryHandoff * 0.98;
     if (finalAlpha < 0.01) discard;
     gl_FragColor = vec4(color, finalAlpha);
 

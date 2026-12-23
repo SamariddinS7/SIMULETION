@@ -239,7 +239,7 @@ export function mountainLakeNormalizedDist(
 // up stepped mountain rapids to plunge-pool tailwater (349.5m) at (-1965m), stays at
 // tailwater across the downstream stilling basin (-2074..-1965), and meets reservoir (423.5m) at -2080m
 export function upperRiverSurfaceY(x: number): number {
-  if (x >= -195) return 0;
+  if (x >= -480) return 0;
   if (x <= -2080) return MOUNTAIN_LAKE_SURFACE_Y;
   // Immediate internal hydraulic drop strictly inside dam shell (-2080..-2079);
   // all downstream tailrace coordinates (x >= -2079) sit cleanly at or below DAM_TAILWATER_SURFACE_Y
@@ -248,7 +248,7 @@ export function upperRiverSurfaceY(x: number): number {
     return MOUNTAIN_LAKE_SURFACE_Y + (DAM_TAILWATER_SURFACE_Y - MOUNTAIN_LAKE_SURFACE_Y) * tDrop;
   }
   if (x >= -1975) {
-    const t = smoothstep(-195, -1975, x);
+    const t = smoothstep(-480, -1975, x);
     return DAM_TAILWATER_SURFACE_Y * t;
   }
   return DAM_TAILWATER_SURFACE_Y;
@@ -791,7 +791,7 @@ export function macroTerrainHeightAt(
   // Open scenic V-shaped Central Valley cutting smoothly between the twin peaks (zero slot trench)
   const smoothBankDist = Math.hypot(bankDist, 240) - 240;
   const valleyBaseY =
-    smoothstep(-195, -2080, x) * 348.0 +
+    smoothstep(-480, -2080, x) * 348.0 +
     smoothstep(-2400, -6450, x) * 2120;
   const vSlopeFactor = 0.28 + 0.14 * ridged + 0.08 * smoothstep(-1200, -5200, x);
   const vValleyWallY =
@@ -914,7 +914,7 @@ export function macroTerrainHeightAt(
   if (channelMask > 0.001 && x < 1450) {
     const norm = Math.min(1, distFromCenter / halfW);
     const bankProfile = Math.max(0, 1 - norm * norm);
-    const extraGorgeDepth = x < -195 ? 2.4 * smoothstep(-195, -900, x) : 0;
+    const extraGorgeDepth = x < -480 ? 2.4 * smoothstep(-480, -900, x) : 0;
     const poolRiffleVar = 1.1 * Math.sin(x * 0.025 + z * 0.038) + 0.6 * Math.cos(x * 0.07);
     const channelBedY =
       upstreamRiverSurf -
@@ -1113,10 +1113,11 @@ export function getTownTerracePlan(scenario: ScenarioDefinition): TownTerracePla
   const northEnvelope: Vec2[] = [
     { x: -468, z: northRowZs[0] + 32 },
     { x: -468, z: northRowZs[3] + 18 },
-    { x: -454, z: northRowZs[3] - 28 },
-    { x: -332, z: northRowZs[4] - 26 },
-    { x: -292, z: northRowZs[5] - 36 },
-    { x: 264, z: northRowZs[5] - 36 },
+    { x: -460, z: northRowZs[3] - 76 },
+    { x: -392, z: northRowZs[4] - 28 },
+    { x: -350, z: northRowZs[4] - 48 },
+    { x: -292, z: northRowZs[5] - 42 },
+    { x: 264, z: northRowZs[5] - 42 },
     { x: 312, z: northRowZs[4] - 26 },
     { x: 444, z: northRowZs[3] + 16 },
     { x: 448, z: northRowZs[0] + 32 },
@@ -1131,7 +1132,8 @@ export function getTownTerracePlan(scenario: ScenarioDefinition): TownTerracePla
     { x: 448, z: southRowZs[0] - 32 },
     { x: 448, z: southRowZs[3] - 12 },
     { x: 438, z: southRowZs[3] + 24 },
-    { x: 312, z: southRowZs[4] + 26 },
+    { x: 372, z: southRowZs[4] + 20 },
+    { x: 312, z: southRowZs[4] + 28 },
     { x: 264, z: southRowZs[5] + 36 },
     { x: -292, z: southRowZs[5] + 36 },
     { x: -332, z: southRowZs[4] + 26 },

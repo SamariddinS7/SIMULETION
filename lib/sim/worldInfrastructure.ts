@@ -1314,7 +1314,7 @@ export function generateWorldInfrastructure(
       )
     );
   });
-  // Curved outer orbital ring boulevard strictly inside flat horizontal plateau (clears ave-5, st-0, evac shelter & slope edge) + crisp straight diagonal chamfers
+  // Perimeter curved arcs connect flush into road-north-ave-5 endpoints (-266..202) and flank streets (zero parallel double roads)
   roads.push(
     subdivideRoad(
       'road-north-ring',
@@ -1322,24 +1322,30 @@ export function generateWorldInfrastructure(
       12.0,
       2,
       [
-        { x: colXs[0], z: northRowZs[2] },
-        { x: -406, z: -608 },
-        { x: -358, z: -662 },
-        { x: -312, z: -698 },
-        { x: -278, z: -748 },
-        { x: -268, z: -782 },
-        { x: -226, z: -801 },
-        { x: -150, z: -802 },
-        { x: -10, z: -802 },
-        { x: 130, z: -802 },
-        { x: 192, z: -801 },
-        { x: 214, z: -798 },
-        { x: 256, z: -754 },
-        { x: 280, z: -712 },
-        { x: 312, z: -672 },
-        { x: 344, z: -636 },
-        { x: 386, z: -592 },
-        { x: colXs[6], z: northRowZs[2] },
+        { x: colXs[0], z: northRowZs[3] },
+        { x: -426, z: -656 },
+        { x: -386, z: -684 },
+        { x: -332, z: -708 },
+        { x: -298, z: -740 },
+        { x: -278, z: -772 },
+        { x: colXs[1] + 24, z: northRowZs[5] },
+      ],
+      scenario,
+      8,
+      undefined,
+      true,
+      true
+    ),
+    subdivideRoad(
+      'road-north-ring-east',
+      'town_avenue',
+      12.0,
+      2,
+      [
+        { x: colXs[4] + 72, z: northRowZs[5] },
+        { x: 228, z: -770 },
+        { x: 252, z: -738 },
+        { x: colXs[5], z: northRowZs[4] },
       ],
       scenario,
       8,
@@ -1410,7 +1416,7 @@ export function generateWorldInfrastructure(
   });
   const southStSpans: Array<[number, number]> = [
     [southRowZs[0] - 8, southRowZs[2] + 6],
-    [southRowZs[0] - 8, southRowZs[4] + 8],
+    [southRowZs[0] - 8, southRowZs[4]],
     [southRowZs[0] - 8, southRowZs[5] + 8],
     [southRowZs[0] - 8, southRowZs[5] + 8],
     [southRowZs[0] - 8, southRowZs[5] + 8],
@@ -1437,30 +1443,39 @@ export function generateWorldInfrastructure(
       )
     );
   });
+  // Perimeter curved arcs connect flush into road-south-ave-5 endpoints (-266..202) and flank streets (zero parallel double roads)
   roads.push(
+    subdivideRoad(
+      'road-south-ring-west',
+      'town_avenue',
+      12.0,
+      2,
+      [
+        { x: colXs[1], z: southRowZs[4] },
+        { x: -282, z: 738 },
+        { x: -274, z: 768 },
+        { x: colXs[1] + 24, z: southRowZs[5] },
+      ],
+      scenario,
+      8,
+      undefined,
+      true,
+      true
+    ),
     subdivideRoad(
       'road-south-ring',
       'town_avenue',
       12.0,
       2,
       [
-        { x: colXs[0], z: southRowZs[2] },
-        { x: -406, z: 560 },
-        { x: -380, z: 598 },
-        { x: -346, z: 636 },
-        { x: -316, z: 676 },
-        { x: -290, z: 718 },
-        { x: -272, z: 760 },
-        { x: -256, z: 796 },
-        { x: -150, z: 812 },
-        { x: -10, z: 814 },
-        { x: 130, z: 812 },
-        { x: 214, z: 798 },
-        { x: 256, z: 758 },
-        { x: 282, z: 718 },
-        { x: 312, z: 678 },
-        { x: 382, z: 634 },
-        { x: colXs[6], z: southRowZs[3] - 6 },
+        { x: colXs[4] + 72, z: southRowZs[5] },
+        { x: 230, z: 768 },
+        { x: 254, z: 736 },
+        { x: 280, z: 706 },
+        { x: 320, z: 688 },
+        { x: 364, z: 672 },
+        { x: 392, z: 642 },
+        { x: colXs[6], z: southRowZs[3] },
       ],
       scenario,
       8,

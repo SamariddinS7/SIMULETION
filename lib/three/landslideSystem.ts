@@ -230,7 +230,7 @@ export function createLandslideSystem(
         const sx = landslide.surgeWaveX;
         const cz = macroRiverCenterZ(sx, curScenario.id);
         const halfW = macroRiverHalfWidth(sx, curScenario);
-        const waterSurfY = sx < -195 ? upperRiverSurfaceY(sx) : 0;
+        const waterSurfY = sx < -480 ? upperRiverSurfaceY(sx) : 0;
         surgeMesh.position.set(
           sx,
           waterSurfY + (landslide.floodWaterRiseM ?? 0) + 0.25 + landslide.surgeIntensity * 0.45,

@@ -434,8 +434,8 @@ const WATER_SURFACE_FRAGMENT_SHADER = `
     color = mix(color, fogColor, clamp(fogFactor, 0.0, 1.0));
 
     float edgeAlpha = smoothstep(0.0, 0.22, depth);
-    float upstreamJoinAlpha = smoothstep(-215.0, -160.0, vWorldPos.x);
-    float oceanMergeAlpha = smoothstep(confluenceX + 80.0, confluenceX - 240.0, vWorldPos.x);
+    float upstreamJoinAlpha = smoothstep(-520.0, -480.0, vWorldPos.x);
+    float oceanMergeAlpha = 1.0 - smoothstep(confluenceX - 180.0, confluenceX + 80.0, vWorldPos.x);
     float baseAlpha = mix(0.86, 0.97, absorb) * edgeAlpha;
     float finalAlpha = baseAlpha * upstreamJoinAlpha * oceanMergeAlpha;
     if (finalAlpha < 0.01) discard;

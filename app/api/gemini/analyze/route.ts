@@ -1,6 +1,7 @@
 import { ThinkingLevel } from '@google/genai';
 import { NextRequest, NextResponse } from 'next/server';
 import { extractApiErrorMessage, getGeminiClient } from '@/lib/gemini';
+import { guardApiRequest, readJsonBodyWithLimit } from '@/lib/apiGuard';
 
 const ALLOWED_MODELS = new Set([
   'gemini-4-hydrogen',
@@ -10,8 +11,18 @@ const ALLOWED_MODELS = new Set([
 ]);
 
 export async function POST(req: NextRequest) {
+  const guardRes = guardApiRequest(req, {
+    routeKey: 'gemini-analyze',
+    maxRequests: 30,
+    windowMs: 60_000,
+  });
+  if (guardRes) return guardRes;
+
+  const bodyRes = await readJsonBodyWithLimit<Record<string, unknown>>(req, 64 * 1024);
+  if (!bodyRes.ok) return bodyRes.response;
+
   try {
-    const body = await req.json();
+    const body = bodyRes.data;
     const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
     const requestedModel =
       typeof body.model === 'string' && ALLOWED_MODELS.has(body.model)
@@ -37,7 +48,6 @@ export async function POST(req: NextRequest) {
       'You are a flood disaster-response systems engineer assisting an operator reviewing a Three.js simulation digital twin. ' +
       'Keep simulated metrics clearly distinct from real-world emergency claims. Be concise, quantitative, and cite uncertainty/limitations explicitly.';
 
-    // Per gemini-api skill: gemini-4-carbon uses ThinkingLevel.HIGH without maxOutputTokens
     const config: {
       systemInstruction: string;
       thinkingConfig?: { thinkingLevel: ThinkingLevel };
@@ -62,7 +72,12 @@ export async function POST(req: NextRequest) {
       text: response.text ?? '',
     });
   } catch (err) {
+    console.error('[Gemini Analyze Error]', err);
     const { status, message } = extractApiErrorMessage(err);
-    return NextResponse.json({ error: message }, { status });
+    const sanitizedStatus = status >= 400 && status < 600 ? status : 500;
+    return NextResponse.json(
+      { error: sanitizedStatus === 500 ? 'Ichki server xatoligi yuz berdi.' : message },
+      { status: sanitizedStatus }
+    );
   }
 }

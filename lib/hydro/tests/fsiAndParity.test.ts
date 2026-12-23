@@ -278,7 +278,8 @@ describe('Fluid-Structure Interaction (FSI), Discharge Transects, & Compute Pari
     expectCloseTo(reading.meanVelocityMps, 2.5, 1);
   });
 
-  test('CPU vs GPU SWE kernel numerical parity (Float64 CPU HLL vs Float32 GPU HLL kernel on dam break & sloping bed)', () => {
+  // Note: This test compares CPU Float64 reference solver against Float32 GPU kernel shader CPU reference implementation (stepFloat32GpuKernelReference) for numerical precision and algorithm parity (since headless environments do not execute WebGPU compute shaders directly).
+  test('CPU Float64 HLL vs Float32 GPU kernel reference numerical precision parity', () => {
     const nx = 48;
     const nz = 12;
     const spec = createGridSpec(nx, nz, -120, 120, -30, 30);

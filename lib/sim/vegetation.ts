@@ -758,7 +758,7 @@ export function generateBasinVegetationPlan(
       const hw = macroRiverHalfWidth(x, scenario);
       const side = rng() < 0.5 ? 1 : -1;
       z = cz + side * (hw + 0.8 + Math.pow(rng(), 1.35) * 32.0);
-      refWaterY = x < -195 ? 0 : 0.25;
+      refWaterY = x < -480 ? 0 : 0.25;
     }
 
     // STRICT: Never spawn on the ocean coast / seashore or inside dam clearance!
@@ -784,7 +784,7 @@ export function generateBasinVegetationPlan(
         continue;
       }
     } else {
-      if (x < -195) {
+      if (x < -480) {
         // Upper gorge banks follow upperRiverSurfaceY
         const distBank = Math.abs(z - macroRiverCenterZ(x, scenario.id)) - macroRiverHalfWidth(x, scenario);
         if (distBank < 0.5 || y < 1.0 || slope > 0.58) continue;
